@@ -76,6 +76,30 @@ family = "cfg"
 archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
 description = "Iterator/range loop header reaches body and post-loop exit with backedge from body."
 
+[contracts.CFG-13_ASYNC_AWAIT_SUSPENSION]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Async/await suspension point preserves control flow from pre-await through continuation while isolating skipped branches."
+
+[contracts.CFG-14_GENERATOR_YIELD_RESUME]
+tier = "L2"
+family = "cfg"
+archetypes = ["dynamic_scripting"]
+description = "Generator yield suspends and resumes to subsequent statements while keeping unreachable post-return code isolated."
+
+[contracts.CFG-15_NULL_SAFE_CHAIN]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Null-safe navigation/coalescing operator branches around dereference when receiver is null and merges afterwards."
+
+[contracts.CFG-16_RAII_DROP_ORDER]
+tier = "L3"
+family = "cfg"
+archetypes = ["imperative_systems"]
+description = "Implicit RAII destructors execute in reverse declaration order on all scope exit paths."
+
 [contracts.EXC-01_TRY_CATCH_DISPATCH]
 tier = "L2"
 family = "cfg"
@@ -154,6 +178,12 @@ family = "data_dep"
 archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
 description = "Write through a pointer/reference alias reaches subsequent reads of the aliased variable."
 
+[contracts.PDG-10_PATTERN_MATCH_BINDING]
+tier = "L2"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Destructuring pattern-match binding flows to guarded arm uses without leaking to sibling arms."
+
 [contracts.CG-01_DIRECT_CALL]
 tier = "L1"
 family = "call"
@@ -195,6 +225,12 @@ tier = "L3"
 family = "call"
 archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
 description = "Reflective or dynamic invocation resolves to the reflectively named target and excludes unrelated methods."
+
+[contracts.CG-08_PIPE_OPERATOR_FLOW]
+tier = "L1"
+family = "call"
+archetypes = ["functional_pattern"]
+description = "Pipe operator chains direct call edges in stage order without skipping or reversing pipeline stages."
 
 [contracts.DAG-01_CTE_FLOW]
 tier = "L2"

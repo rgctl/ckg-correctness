@@ -7,6 +7,7 @@ use ckg_conformance::{
     cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
     reachability::{load_manifest, Fixture, ReachabilityBundle, Submission},
     report::ToolInfo,
+    witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
 };
 use serde_json::Value;
 use std::{
@@ -450,10 +451,77 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
     serde_json::to_string_pretty(&submission).map_err(|e| e.to_string())
 }
 
+fn run_witness(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
+    let traces_path = root
+        .join("corpora/witnesses")
+        .join(language)
+        .join("traces.json");
+    let manifest = load_witness_manifest(root, &traces_path)?;
+    let mut suites_out = BTreeMap::new();
+    let empty_env = BTreeMap::new();
+
+    for (name, spec) in &manifest {
+        let src = root.join(&spec.source_dir);
+        let bodies = spec.all_bodies();
+        let tmp = TempDir::new("ckg-rgctl-witness")?;
+        copy_tree_filtered(&src, &src, tmp.path(), &BTreeSet::new(), None)?;
+        invoke_rgctl(
+            binary,
+            tmp.path(),
+            &["discover", ".", "-l", language, "--with-cfg"],
+            &empty_env,
+        )?;
+
+        let mut id_cache: BTreeMap<String, Option<String>> = BTreeMap::new();
+        for body in &bodies {
+            let id = resolve_entity_id(binary, tmp.path(), body, &empty_env)?;
+            id_cache.insert(body.clone(), id);
+        }
+
+        let mut steps = BTreeSet::new();
+        for [caller, callee] in &spec.observed_paths {
+            let (Some(Some(c_id)), Some(Some(t_id))) =
+                (id_cache.get(caller), id_cache.get(callee))
+            else {
+                continue;
+            };
+            let reply = invoke_rgctl(
+                binary,
+                tmp.path(),
+                &["cpg", "reachability", "--from", c_id, "--to", t_id],
+                &empty_env,
+            )?;
+            if reply.get("assessment").and_then(Value::as_str) == Some("candidate") {
+                steps.insert([caller.clone(), callee.clone()]);
+            }
+        }
+
+        suites_out.insert(
+            name.clone(),
+            WitnessSuiteGraph {
+                status: "ok".into(),
+                bodies,
+                candidate_steps: steps.into_iter().collect(),
+            },
+        );
+    }
+
+    let submission = WitnessSubmission {
+        schema_version: 1,
+        language: language.into(),
+        tool: ToolInfo {
+            name: "rgctl".into(),
+            version: rgctl_version(binary),
+        },
+        suites: suites_out,
+    };
+    serde_json::to_string_pretty(&submission).map_err(|e| e.to_string())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let [track, rest @ ..] = args.as_slice() else {
-        return Err("usage: rgctl-adapter <cpg|reachability> [--root DIR] [--language LANG] [--rgctl-bin PATH] [--out FILE]".into());
+        return Err("usage: rgctl-adapter <cpg|reachability|witness> [--root DIR] [--language LANG] [--rgctl-bin PATH] [--out FILE]".into());
     };
     let mut root = PathBuf::from(".");
     let mut language = "go".to_string();
@@ -487,7 +555,12 @@ fn run() -> Result<(), String> {
     let rendered = match track.as_str() {
         "cpg" => run_cpg(&binary, &root, &language)?,
         "reachability" => run_reachability(&binary, &root, &language)?,
-        other => return Err(format!("unknown track {other:?} (expected cpg|reachability)")),
+        "witness" => run_witness(&binary, &root, &language)?,
+        other => {
+            return Err(format!(
+                "unknown track {other:?} (expected cpg|reachability|witness)"
+            ))
+        }
     };
     if let Some(path) = out {
         if let Some(parent) = path.parent() {

@@ -363,8 +363,48 @@ fn validate_cpg_corpus(
     Ok(specs.len())
 }
 
+fn run_in_container(root: &Path) -> Result<(), String> {
+    let runtime = ["docker", "podman"]
+        .into_iter()
+        .find(|bin| {
+            Command::new(bin)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        })
+        .ok_or("neither docker nor podman found on PATH for --container mode")?;
+    let image = "ckg-go-validator:local";
+    let build = Command::new(runtime)
+        .args([
+            "build",
+            "-f",
+            "toolchains/go/Containerfile",
+            "-t",
+            image,
+            ".",
+        ])
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("running {runtime} build: {e}"))?;
+    if !build.success() {
+        return Err(format!("{runtime} build failed ({build})"));
+    }
+    let mount = format!("{}:/workspace:ro", root.display());
+    let run = Command::new(runtime)
+        .args(["run", "--rm", "-v", &mount, image])
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("running {runtime} run: {e}"))?;
+    if !run.success() {
+        return Err(format!("{runtime} run failed ({run})"));
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut root = PathBuf::from(".");
+    let mut use_container = false;
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -373,11 +413,21 @@ fn run() -> Result<(), String> {
                 i += 1;
                 root = PathBuf::from(args.get(i).ok_or("--root requires a path")?);
             }
-            other => return Err(format!("usage: go-toolchain-validate [--root DIR]\nunexpected: {other:?}")),
+            "--container" => {
+                use_container = true;
+            }
+            other => {
+                return Err(format!(
+                    "usage: go-toolchain-validate [--root DIR] [--container]\nunexpected: {other:?}"
+                ))
+            }
         }
         i += 1;
     }
     let root = fs::canonicalize(&root).map_err(|e| format!("canonicalize {}: {e}", root.display()))?;
+    if use_container {
+        return run_in_container(&root);
+    }
     let reach_corpus = root.join("corpora/reachability/go");
     let cpg_corpus = root.join("corpora/cpg/go");
     let cases = load_manifest(&reach_corpus.join("expectations.json"))?;

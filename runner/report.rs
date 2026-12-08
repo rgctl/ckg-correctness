@@ -1,6 +1,6 @@
-//! Structured JSON and Markdown scorecard reporting for CPG and Reachability tracks.
+//! Structured JSON and Markdown scorecard reporting for CPG, Reachability, and Dynamic Witness tracks.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path, process::Command};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Counters {
@@ -82,6 +82,20 @@ fn ratio(num: usize, den: usize) -> f64 {
     }
 }
 
+pub fn detect_conformance_version(root: &Path) -> String {
+    Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".into())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolInfo {
     pub name: String,
@@ -101,6 +115,8 @@ pub struct ItemScore {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scorecard {
     pub schema_version: u32,
+    #[serde(default = "default_conformance_version")]
+    pub conformance_version: String,
     pub track: String,
     pub language: String,
     pub archetype: String,
@@ -108,6 +124,18 @@ pub struct Scorecard {
     pub overall: ScoreMetrics,
     pub by_tier: BTreeMap<String, ScoreMetrics>,
     pub items: Vec<ItemScore>,
+}
+
+fn default_conformance_version() -> String {
+    "dev".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergedScorecard {
+    pub schema_version: u32,
+    pub conformance_version: String,
+    pub tool: ToolInfo,
+    pub tracks: Vec<Scorecard>,
 }
 
 fn pct(v: f64) -> String {
@@ -122,7 +150,8 @@ impl Scorecard {
             self.track, self.language
         ));
         out.push_str(&format!(
-            "- **Tool:** `{} {}`\n- **Archetype:** `{}`\n- **Coverage:** {} ({}/{})\n- **Overall Recall (Soundness):** {} (`TP={} FN={}`)\n- **Overall Sanity (Specificity):** {} (`TN={} FP_forbidden={}`)\n",
+            "- **Conformance Version:** `{}`\n- **Tool:** `{} {}`\n- **Archetype:** `{}`\n- **Coverage:** {} ({}/{})\n- **Overall Recall (Soundness):** {} (`TP={} FN={}`)\n",
+            self.conformance_version,
             self.tool.name,
             self.tool.version,
             self.archetype,
@@ -132,30 +161,52 @@ impl Scorecard {
             pct(self.overall.recall),
             self.overall.tp,
             self.overall.fn_count,
-            pct(self.overall.sanity),
-            self.overall.tn,
-            self.overall.fp_forbidden,
         ));
+        if self.track != "dynamic_witness" {
+            out.push_str(&format!(
+                "- **Overall Sanity (Specificity):** {} (`TN={} FP_forbidden={}`)\n",
+                pct(self.overall.sanity),
+                self.overall.tn,
+                self.overall.fp_forbidden,
+            ));
+        }
         if let Some(prec) = self.overall.exhaustive_precision {
             out.push_str(&format!("- **Exhaustive Precision:** {}\n", pct(prec)));
         }
         out.push_str("\n## Per-Tier Breakdown\n\n");
-        out.push_str("| Tier | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
-        out.push_str("| --- | ---: | ---: | ---: |\n");
-        for (tier, m) in &self.by_tier {
-            out.push_str(&format!(
-                "| {} | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
-                tier,
-                pct(m.coverage),
-                m.analyzed_ok,
-                m.applicable_total,
-                pct(m.recall),
-                m.tp,
-                m.tp + m.fn_count,
-                pct(m.sanity),
-                m.tn,
-                m.tn + m.fp_forbidden,
-            ));
+        if self.track == "dynamic_witness" {
+            out.push_str("| Tier | Coverage | Dynamic Witness Recall |\n");
+            out.push_str("| --- | ---: | ---: |\n");
+            for (tier, m) in &self.by_tier {
+                out.push_str(&format!(
+                    "| {} | {} ({}/{}) | {} ({}/{}) |\n",
+                    tier,
+                    pct(m.coverage),
+                    m.analyzed_ok,
+                    m.applicable_total,
+                    pct(m.recall),
+                    m.tp,
+                    m.tp + m.fn_count,
+                ));
+            }
+        } else {
+            out.push_str("| Tier | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+            out.push_str("| --- | ---: | ---: | ---: |\n");
+            for (tier, m) in &self.by_tier {
+                out.push_str(&format!(
+                    "| {} | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                    tier,
+                    pct(m.coverage),
+                    m.analyzed_ok,
+                    m.applicable_total,
+                    pct(m.recall),
+                    m.tp,
+                    m.tp + m.fn_count,
+                    pct(m.sanity),
+                    m.tn,
+                    m.tn + m.fp_forbidden,
+                ));
+            }
         }
 
         let failed: Vec<_> = self.items.iter().filter(|i| !i.failures.is_empty()).collect();
@@ -172,6 +223,7 @@ impl Scorecard {
     }
 
     pub fn assert_baseline(&self, baseline: &str) -> Result<(), String> {
+        let has_negative_controls = self.track != "dynamic_witness";
         let mut errors = Vec::new();
         for item in &self.items {
             match baseline {
@@ -182,7 +234,9 @@ impl Scorecard {
                             item.id, item.metrics.tp, item.metrics.fn_count
                         ));
                     }
-                    if item.metrics.fp_forbidden != 0 || item.metrics.tn == 0 {
+                    if has_negative_controls
+                        && (item.metrics.fp_forbidden != 0 || item.metrics.tn == 0)
+                    {
                         errors.push(format!(
                             "{}: empty_graph must have 0 FP_forbidden and >0 TN (got TN={}, FP={})",
                             item.id, item.metrics.tn, item.metrics.fp_forbidden
@@ -196,7 +250,9 @@ impl Scorecard {
                             item.id, item.metrics.tp, item.metrics.fn_count
                         ));
                     }
-                    if item.metrics.tn != 0 || item.metrics.fp_forbidden == 0 {
+                    if has_negative_controls
+                        && (item.metrics.tn != 0 || item.metrics.fp_forbidden == 0)
+                    {
                         errors.push(format!(
                             "{}: complete_graph must have 0 TN and >0 FP_forbidden (got TN={}, FP={})",
                             item.id, item.metrics.tn, item.metrics.fp_forbidden
@@ -211,5 +267,93 @@ impl Scorecard {
         } else {
             Err(errors.join("\n"))
         }
+    }
+}
+
+impl MergedScorecard {
+    pub fn from_scorecards(tracks: Vec<Scorecard>) -> Result<Self, String> {
+        let first = tracks
+            .first()
+            .ok_or_else(|| "cannot merge an empty list of scorecards".to_string())?;
+        Ok(Self {
+            schema_version: 1,
+            conformance_version: first.conformance_version.clone(),
+            tool: first.tool.clone(),
+            tracks,
+        })
+    }
+
+    pub fn render_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str("# CKG Conformance Multi-Track Summary\n\n");
+        out.push_str(&format!(
+            "- **Conformance Version:** `{}`\n- **Tool:** `{} {}`\n\n",
+            self.conformance_version, self.tool.name, self.tool.version
+        ));
+        out.push_str("| Track | Language | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+        out.push_str("| --- | --- | ---: | ---: | ---: |\n");
+        for card in &self.tracks {
+            let sanity_cell = if card.track == "dynamic_witness" {
+                "n/a (recall-only)".to_string()
+            } else {
+                format!(
+                    "{} ({}/{})",
+                    pct(card.overall.sanity),
+                    card.overall.tn,
+                    card.overall.tn + card.overall.fp_forbidden
+                )
+            };
+            out.push_str(&format!(
+                "| `{}` | `{}` | {} ({}/{}) | {} ({}/{}) | {} |\n",
+                card.track,
+                card.language,
+                pct(card.overall.coverage),
+                card.overall.analyzed_ok,
+                card.overall.applicable_total,
+                pct(card.overall.recall),
+                card.overall.tp,
+                card.overall.tp + card.overall.fn_count,
+                sanity_cell,
+            ));
+        }
+
+        for card in &self.tracks {
+            out.push_str(&format!("\n---\n\n## Track: `{}` ({})\n\n", card.track, card.language));
+            if card.track == "dynamic_witness" {
+                out.push_str("| Tier | Coverage | Dynamic Witness Recall |\n");
+                out.push_str("| --- | ---: | ---: |\n");
+                for (tier, m) in &card.by_tier {
+                    out.push_str(&format!(
+                        "| {} | {} ({}/{}) | {} ({}/{}) |\n",
+                        tier,
+                        pct(m.coverage),
+                        m.analyzed_ok,
+                        m.applicable_total,
+                        pct(m.recall),
+                        m.tp,
+                        m.tp + m.fn_count,
+                    ));
+                }
+            } else {
+                out.push_str("| Tier | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+                out.push_str("| --- | ---: | ---: | ---: |\n");
+                for (tier, m) in &card.by_tier {
+                    out.push_str(&format!(
+                        "| {} | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                        tier,
+                        pct(m.coverage),
+                        m.analyzed_ok,
+                        m.applicable_total,
+                        pct(m.recall),
+                        m.tp,
+                        m.tp + m.fn_count,
+                        pct(m.sanity),
+                        m.tn,
+                        m.tn + m.fp_forbidden,
+                    ));
+                }
+            }
+        }
+        out
     }
 }

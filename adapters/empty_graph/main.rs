@@ -7,6 +7,7 @@ use ckg_conformance::{
     cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
     reachability::{load_manifest, ReachabilityBundle, Submission},
     report::ToolInfo,
+    witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
 };
 use std::{
     collections::BTreeMap,
@@ -89,10 +90,41 @@ fn emit_reachability(root: &Path, language: &str) -> Result<String, String> {
     serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
 }
 
+fn emit_witness(root: &Path, language: &str) -> Result<String, String> {
+    let manifest = load_witness_manifest(
+        root,
+        &root
+            .join("corpora/witnesses")
+            .join(language)
+            .join("traces.json"),
+    )?;
+    let mut suites = BTreeMap::new();
+    for (name, spec) in manifest {
+        suites.insert(
+            name,
+            WitnessSuiteGraph {
+                status: "ok".into(),
+                bodies: spec.all_bodies(),
+                candidate_steps: Vec::new(),
+            },
+        );
+    }
+    let payload = WitnessSubmission {
+        schema_version: 1,
+        language: language.into(),
+        tool: ToolInfo {
+            name: "empty_graph".into(),
+            version: "1.0.0".into(),
+        },
+        suites,
+    };
+    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     let [track, rest @ ..] = args.as_slice() else {
-        return Err("usage: empty-graph-adapter <cpg|reachability> [--root DIR] [--language LANG] [--out FILE]".into());
+        return Err("usage: empty-graph-adapter <cpg|reachability|witness> [--root DIR] [--language LANG] [--out FILE]".into());
     };
     let mut root = PathBuf::from(".");
     let mut language = "go".to_string();
@@ -120,7 +152,12 @@ fn run() -> Result<(), String> {
     let rendered = match track.as_str() {
         "cpg" => emit_cpg(&root, &language)?,
         "reachability" => emit_reachability(&root, &language)?,
-        other => return Err(format!("unknown track {other:?} (expected cpg|reachability)")),
+        "witness" => emit_witness(&root, &language)?,
+        other => {
+            return Err(format!(
+                "unknown track {other:?} (expected cpg|reachability|witness)"
+            ))
+        }
     };
     if let Some(path) = out {
         if let Some(parent) = path.parent() {

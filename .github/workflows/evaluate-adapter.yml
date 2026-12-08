@@ -1,0 +1,97 @@
+name: Evaluate Black-Box Adapter
+
+on:
+  workflow_call:
+    inputs:
+      adapter:
+        description: "Adapter binary name in Cargo.toml (e.g. rgctl-adapter, empty-graph-adapter)"
+        required: true
+        type: string
+      language:
+        description: "Target language to evaluate"
+        required: false
+        default: "go"
+        type: string
+      analyzer_bin:
+        description: "Path to analyzer executable (exported as RGCTL_BIN when non-empty)"
+        required: false
+        default: ""
+        type: string
+      conformance_version:
+        description: "Pinned conformance version label (defaults to git short SHA)"
+        required: false
+        default: ""
+        type: string
+      artifact_name:
+        description: "Uploaded scorecard artifact name"
+        required: false
+        default: "conformance-scorecards"
+        type: string
+  workflow_dispatch:
+    inputs:
+      adapter:
+        description: "Adapter binary name"
+        required: true
+        default: "empty-graph-adapter"
+        type: string
+      language:
+        description: "Target language"
+        required: false
+        default: "go"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: Evaluate ${{ inputs.adapter }} (${{ inputs.language || 'go' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout ckg-correctness
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run adapter and evaluate all tracks
+        env:
+          ADAPTER: ${{ inputs.adapter }}
+          LANG_NAME: ${{ inputs.language || 'go' }}
+          RGCTL_BIN: ${{ inputs.analyzer_bin }}
+          CONF_VER: ${{ inputs.conformance_version }}
+        run: |
+          mkdir -p scorecards
+          VER="${CONF_VER:-$(git rev-parse --short HEAD)}"
+          cargo build --release --locked --bin ckg-conformance --bin "${ADAPTER}"
+
+          ./target/release/"${ADAPTER}" cpg --language "${LANG_NAME}" --out scorecards/cpg.submission.json
+          ./target/release/"${ADAPTER}" reachability --language "${LANG_NAME}" --out scorecards/reachability.submission.json
+          ./target/release/"${ADAPTER}" witness --language "${LANG_NAME}" --out scorecards/witness.submission.json
+
+          ./target/release/ckg-conformance cpg eval --conformance-version "${VER}" --format json --out scorecards/cpg.scorecard.json scorecards/cpg.submission.json
+          ./target/release/ckg-conformance reachability eval --conformance-version "${VER}" --format json --out scorecards/reachability.scorecard.json scorecards/reachability.submission.json
+          ./target/release/ckg-conformance witness eval --conformance-version "${VER}" --format json --out scorecards/witness.scorecard.json scorecards/witness.submission.json
+
+          ./target/release/ckg-conformance report --merge \
+            scorecards/cpg.scorecard.json \
+            scorecards/reachability.scorecard.json \
+            scorecards/witness.scorecard.json \
+            --format json --out scorecards/summary.scorecard.json
+          ./target/release/ckg-conformance report --merge \
+            scorecards/cpg.scorecard.json \
+            scorecards/reachability.scorecard.json \
+            scorecards/witness.scorecard.json \
+            --format markdown --out scorecards/summary.scorecard.md
+
+          cat scorecards/summary.scorecard.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload generated scorecard artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name || 'conformance-scorecards' }}
+          path: |
+            scorecards/*.scorecard.json
+            scorecards/*.scorecard.md
+          retention-days: 30

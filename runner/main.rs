@@ -2,7 +2,8 @@ use ckg_conformance::{
     cpg::{evaluate_cpg, validate_cpg_corpora, CpgSubmission},
     matrix::Registry,
     reachability::{check, evaluate_bundle, load_manifest, ReachabilityBundle, Submission},
-    report::Scorecard,
+    report::{detect_conformance_version, MergedScorecard, Scorecard},
+    witness::{evaluate_witness, load_witness_manifest, WitnessSubmission},
 };
 use std::{
     env, fs,
@@ -13,11 +14,28 @@ use std::{
 fn usage() -> &'static str {
     "usage:\n  \
      ckg-conformance validate [--root DIR]\n  \
-     ckg-conformance cpg eval [--root DIR] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] SUBMISSION.json\n  \
+     ckg-conformance cpg eval [--root DIR] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] SUBMISSION.json\n  \
      ckg-conformance reachability check [--manifest FILE] CASE SUBMISSION.json\n  \
      ckg-conformance reachability assess [--manifest FILE] CASE SUBMISSION.json FROM TO\n  \
-     ckg-conformance reachability eval [--root DIR] [--manifest FILE] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] BUNDLE.json\n  \
-     ckg-conformance report --in SCORECARD.json [--format markdown|json] [--out FILE]"
+     ckg-conformance reachability eval [--root DIR] [--manifest FILE] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] BUNDLE.json\n  \
+     ckg-conformance witness eval [--root DIR] [--traces FILE] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] SUBMISSION.json\n  \
+     ckg-conformance report --in SCORECARD.json [--format markdown|json] [--out FILE]\n  \
+     ckg-conformance report --merge SCORECARD1.json SCORECARD2.json... [--format markdown|json] [--out FILE]"
+}
+
+fn write_or_print(rendered: &str, out_path: Option<&Path>) -> Result<(), String> {
+    if let Some(path) = out_path {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::write(path, format!("{rendered}\n"))
+            .map_err(|e| format!("writing {}: {e}", path.display()))?;
+    } else {
+        println!("{rendered}");
+    }
+    Ok(())
 }
 
 fn emit_scorecard(
@@ -31,12 +49,7 @@ fn emit_scorecard(
         "markdown" => scorecard.render_markdown(),
         other => return Err(format!("unknown format {other:?} (expected json|markdown)")),
     };
-    if let Some(path) = out_path {
-        fs::write(path, format!("{rendered}\n"))
-            .map_err(|e| format!("writing {}: {e}", path.display()))?;
-    } else {
-        println!("{rendered}");
-    }
+    write_or_print(&rendered, out_path)?;
     if let Some(kind) = baseline {
         scorecard.assert_baseline(kind)?;
     }
@@ -60,10 +73,13 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     let cpg_specs = validate_cpg_corpora(&root, &registry)?;
     let manifest_path = root.join("corpora/reachability/go/expectations.json");
     let reach_cases = load_manifest(&manifest_path)?;
-    // Validate JSON Schema files parse as valid JSON objects.
+    let witness_path = root.join("corpora/witnesses/go/traces.json");
+    let witness_suites = load_witness_manifest(&root, &witness_path)?;
+
     for schema in [
         "spec/canonical_graph.schema.json",
         "spec/reachability/submission.schema.json",
+        "spec/dynamic_witness.schema.json",
     ] {
         let raw = fs::read_to_string(root.join(schema))
             .map_err(|e| format!("reading {schema}: {e}"))?;
@@ -74,11 +90,12 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
         }
     }
     println!(
-        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} Go reachability cases",
+        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} Go reachability cases, {} Go witness suites",
         registry.contracts.len(),
         registry.languages.len(),
         cpg_specs,
         reach_cases.len(),
+        witness_suites.len(),
     );
     Ok(())
 }
@@ -94,6 +111,7 @@ fn cmd_cpg(args: &[String]) -> Result<(), String> {
     let mut format = "json".to_string();
     let mut out_path: Option<PathBuf> = None;
     let mut baseline: Option<String> = None;
+    let mut conformance_version: Option<String> = None;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < rest.len() {
@@ -101,6 +119,14 @@ fn cmd_cpg(args: &[String]) -> Result<(), String> {
             "--root" => {
                 i += 1;
                 root = PathBuf::from(rest.get(i).ok_or("--root requires a path")?);
+            }
+            "--conformance-version" => {
+                i += 1;
+                conformance_version = Some(
+                    rest.get(i)
+                        .ok_or("--conformance-version requires a value")?
+                        .clone(),
+                );
             }
             "--format" => {
                 i += 1;
@@ -132,7 +158,8 @@ fn cmd_cpg(args: &[String]) -> Result<(), String> {
     let raw = fs::read(file).map_err(|e| format!("reading {file}: {e}"))?;
     let submission: CpgSubmission =
         serde_json::from_slice(&raw).map_err(|e| format!("parsing {file}: {e}"))?;
-    let scorecard = evaluate_cpg(&root, &registry, &submission)?;
+    let ver = conformance_version.unwrap_or_else(|| detect_conformance_version(&root));
+    let scorecard = evaluate_cpg(&root, &registry, &submission, &ver)?;
     emit_scorecard(&scorecard, &format, out_path.as_deref(), baseline.as_deref())
 }
 
@@ -145,6 +172,7 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
     let mut format = "json".to_string();
     let mut out_path: Option<PathBuf> = None;
     let mut baseline: Option<String> = None;
+    let mut conformance_version: Option<String> = None;
     let mut positional = Vec::new();
     let mut i = 0;
     while i < rest.len() {
@@ -158,6 +186,14 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
                 manifest = Some(PathBuf::from(
                     rest.get(i).ok_or("--manifest requires a path")?,
                 ));
+            }
+            "--conformance-version" => {
+                i += 1;
+                conformance_version = Some(
+                    rest.get(i)
+                        .ok_or("--conformance-version requires a value")?
+                        .clone(),
+                );
             }
             "--format" => {
                 i += 1;
@@ -235,7 +271,8 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
                 .get(&bundle.language)
                 .map(|m| m.archetype.as_str())
                 .unwrap_or("unknown");
-            let scorecard = evaluate_bundle(&cases, &bundle, archetype)?;
+            let ver = conformance_version.unwrap_or_else(|| detect_conformance_version(&root));
+            let scorecard = evaluate_bundle(&cases, &bundle, archetype, &ver)?;
             emit_scorecard(&scorecard, &format, out_path.as_deref(), baseline.as_deref())
         }
         other => Err(format!(
@@ -245,8 +282,91 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn cmd_witness(args: &[String]) -> Result<(), String> {
+    let [sub, rest @ ..] = args else {
+        return Err(usage().into());
+    };
+    if sub != "eval" {
+        return Err(format!("unknown witness subcommand {sub:?}\n{}", usage()));
+    }
+    let mut root = PathBuf::from(".");
+    let mut traces: Option<PathBuf> = None;
+    let mut format = "json".to_string();
+    let mut out_path: Option<PathBuf> = None;
+    let mut baseline: Option<String> = None;
+    let mut conformance_version: Option<String> = None;
+    let mut positional = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--root" => {
+                i += 1;
+                root = PathBuf::from(rest.get(i).ok_or("--root requires a path")?);
+            }
+            "--traces" => {
+                i += 1;
+                traces = Some(PathBuf::from(
+                    rest.get(i).ok_or("--traces requires a path")?,
+                ));
+            }
+            "--conformance-version" => {
+                i += 1;
+                conformance_version = Some(
+                    rest.get(i)
+                        .ok_or("--conformance-version requires a value")?
+                        .clone(),
+                );
+            }
+            "--format" => {
+                i += 1;
+                format = rest.get(i).ok_or("--format requires a value")?.clone();
+            }
+            "--out" => {
+                i += 1;
+                out_path = Some(PathBuf::from(rest.get(i).ok_or("--out requires a path")?));
+            }
+            "--assert-baseline" => {
+                i += 1;
+                baseline = Some(
+                    rest.get(i)
+                        .ok_or("--assert-baseline requires empty|complete")?
+                        .clone(),
+                );
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("unknown option {other:?}\n{}", usage()));
+            }
+            other => positional.push(other),
+        }
+        i += 1;
+    }
+    let [file] = positional.as_slice() else {
+        return Err(usage().into());
+    };
+    let registry = Registry::load(&root)?;
+    let submission: WitnessSubmission = serde_json::from_slice(
+        &fs::read(file).map_err(|e| format!("reading {file}: {e}"))?,
+    )
+    .map_err(|e| format!("parsing {file}: {e}"))?;
+    let traces_path = traces.unwrap_or_else(|| {
+        root.join("corpora/witnesses")
+            .join(&submission.language)
+            .join("traces.json")
+    });
+    let suites = load_witness_manifest(&root, &traces_path)?;
+    let archetype = registry
+        .languages
+        .get(&submission.language)
+        .map(|m| m.archetype.as_str())
+        .unwrap_or("unknown");
+    let ver = conformance_version.unwrap_or_else(|| detect_conformance_version(&root));
+    let scorecard = evaluate_witness(&suites, &submission, archetype, &ver)?;
+    emit_scorecard(&scorecard, &format, out_path.as_deref(), baseline.as_deref())
+}
+
 fn cmd_report(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
+    let mut merge_inputs: Vec<PathBuf> = Vec::new();
     let mut format = "markdown".to_string();
     let mut out_path: Option<PathBuf> = None;
     let mut i = 0;
@@ -255,6 +375,17 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
             "--in" => {
                 i += 1;
                 input = Some(PathBuf::from(args.get(i).ok_or("--in requires a path")?));
+            }
+            "--merge" => {
+                i += 1;
+                while i < args.len() && !args[i].starts_with("--") {
+                    merge_inputs.push(PathBuf::from(&args[i]));
+                    i += 1;
+                }
+                if merge_inputs.is_empty() {
+                    return Err("--merge requires at least one scorecard JSON path".into());
+                }
+                continue;
             }
             "--format" => {
                 i += 1;
@@ -268,7 +399,25 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
-    let in_path = input.ok_or_else(|| format!("--in is required\n{}", usage()))?;
+
+    if !merge_inputs.is_empty() {
+        let mut cards = Vec::new();
+        for path in &merge_inputs {
+            let raw = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+            let card: Scorecard = serde_json::from_slice(&raw)
+                .map_err(|e| format!("parsing {}: {e}", path.display()))?;
+            cards.push(card);
+        }
+        let merged = MergedScorecard::from_scorecards(cards)?;
+        let rendered = match format.as_str() {
+            "json" => serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?,
+            "markdown" => merged.render_markdown(),
+            other => return Err(format!("unknown format {other:?} (expected json|markdown)")),
+        };
+        return write_or_print(&rendered, out_path.as_deref());
+    }
+
+    let in_path = input.ok_or_else(|| format!("--in or --merge is required\n{}", usage()))?;
     let raw = fs::read(&in_path).map_err(|e| format!("reading {}: {e}", in_path.display()))?;
     let scorecard: Scorecard =
         serde_json::from_slice(&raw).map_err(|e| format!("parsing {}: {e}", in_path.display()))?;
@@ -284,8 +433,8 @@ fn run() -> Result<(), String> {
         "validate" => cmd_validate(rest),
         "cpg" => cmd_cpg(rest),
         "reachability" => cmd_reachability(rest),
+        "witness" => cmd_witness(rest),
         "report" => cmd_report(rest),
-        // Backwards-friendly shorthands for PR #1 invocations.
         "check" | "assess" => cmd_reachability(&args),
         _ => Err(usage().into()),
     }
@@ -322,7 +471,6 @@ mod tests {
         let graph = submission.checked_graph("interface").unwrap();
         assert_eq!(check(&cases["interface"], &submission, &graph), Ok((3, 1, 0)));
 
-        // Adding a spurious edge to the decoy keeps Recall passing while lowering Sanity.
         let mut noisy = submission.clone();
         noisy
             .candidate_steps
@@ -356,9 +504,13 @@ mod tests {
     fn repo_registry_matrix_and_go_cpg_corpus_validate_cleanly() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let registry = Registry::load(root).unwrap();
+        assert_eq!(registry.contracts.len(), 41);
         assert_eq!(registry.languages.len(), 24);
         let cpg_specs = validate_cpg_corpora(root, &registry).unwrap();
         assert_eq!(cpg_specs, 30);
+        let witness_suites =
+            load_witness_manifest(root, &root.join("corpora/witnesses/go/traces.json")).unwrap();
+        assert_eq!(witness_suites.len(), 15);
     }
 
     #[test]
@@ -374,7 +526,6 @@ mod tests {
             },
             specs: BTreeMap::new(),
         };
-        // Insert an intermediate synthetic block between entry and then_arm.
         let mut sites = BTreeMap::new();
         for (name, line) in [
             ("entry", 13),
@@ -409,7 +560,8 @@ mod tests {
                 dag: vec![],
             },
         );
-        let card = evaluate_cpg(root, &registry, &submission).unwrap();
+        let card = evaluate_cpg(root, &registry, &submission, "v0.1.0").unwrap();
+        assert_eq!(card.conformance_version, "v0.1.0");
         let cfg01 = card
             .items
             .iter()
@@ -419,5 +571,10 @@ mod tests {
         assert_eq!(cfg01.metrics.sanity, 1.0);
         assert_eq!(cfg01.metrics.tp, 4);
         assert_eq!(cfg01.metrics.tn, 2);
+
+        let merged = MergedScorecard::from_scorecards(vec![card]).unwrap();
+        let md = merged.render_markdown();
+        assert!(md.contains("v0.1.0"));
+        assert!(md.contains("`cpg`"));
     }
 }

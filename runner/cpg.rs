@@ -449,6 +449,7 @@ pub fn evaluate_cpg(
     root: &Path,
     registry: &Registry,
     submission: &CpgSubmission,
+    conformance_version: &str,
 ) -> Result<Scorecard, String> {
     submission.validate()?;
     let lang = &submission.language;
@@ -650,6 +651,7 @@ pub fn evaluate_cpg(
 
     Ok(Scorecard {
         schema_version: 1,
+        conformance_version: conformance_version.to_string(),
         track: "cpg".to_string(),
         language: lang.clone(),
         archetype: matrix.archetype.clone(),

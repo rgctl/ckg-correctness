@@ -31,7 +31,7 @@ jobs:
 
       - name: Enforce tool-agnostic isolation in runner/, spec/, and toolchains/
         run: |
-          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/; then
+          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/; then
             echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, or toolchains/"
             exit 1
           fi
@@ -54,16 +54,38 @@ jobs:
           cargo run --locked --bin ckg-conformance -- reachability check interface examples/reachability/interface.json
           cargo run --locked --bin ckg-conformance -- reachability assess interface examples/reachability/interface.json Invoke UnusedStore.Save
 
-      - name: Verify adversarial baselines (empty_graph & complete_graph)
+      - name: Verify adversarial baselines across CPG, Reachability, and Dynamic Witness tracks
         run: |
           mkdir -p scorecards
           cargo run --locked --bin empty-graph-adapter -- cpg --language go --out scorecards/empty_cpg.json
           cargo run --locked --bin complete-graph-adapter -- cpg --language go --out scorecards/complete_cpg.json
           cargo run --locked --bin empty-graph-adapter -- reachability --language go --out scorecards/empty_reach.json
           cargo run --locked --bin complete-graph-adapter -- reachability --language go --out scorecards/complete_reach.json
+          cargo run --locked --bin empty-graph-adapter -- witness --language go --out scorecards/empty_witness.json
+          cargo run --locked --bin complete-graph-adapter -- witness --language go --out scorecards/complete_witness.json
 
           cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/empty_cpg.scorecard.json --assert-baseline empty scorecards/empty_cpg.json
           cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/complete_cpg.scorecard.json --assert-baseline complete scorecards/complete_cpg.json
           cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/empty_reach.scorecard.json --assert-baseline empty scorecards/empty_reach.json
           cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/complete_reach.scorecard.json --assert-baseline complete scorecards/complete_reach.json
-          cargo run --locked --bin ckg-conformance -- report --in scorecards/empty_cpg.scorecard.json --format markdown --out scorecards/empty_cpg.scorecard.md
+          cargo run --locked --bin ckg-conformance -- witness eval --format json --out scorecards/empty_witness.scorecard.json --assert-baseline empty scorecards/empty_witness.json
+          cargo run --locked --bin ckg-conformance -- witness eval --format json --out scorecards/complete_witness.scorecard.json --assert-baseline complete scorecards/complete_witness.json
+
+          cargo run --locked --bin ckg-conformance -- report --merge \
+            scorecards/empty_cpg.scorecard.json \
+            scorecards/empty_reach.scorecard.json \
+            scorecards/empty_witness.scorecard.json \
+            --format markdown --out scorecards/empty_summary.scorecard.md
+
+  container-go-toolchain:
+    name: Hermetic containerized Go toolchain validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and run Go validator container with read-only mount
+        run: |
+          docker build -f toolchains/go/Containerfile -t ckg-go-validator:ci .
+          docker run --rm -v "$PWD:/workspace:ro" ckg-go-validator:ci

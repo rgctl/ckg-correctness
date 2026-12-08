@@ -333,6 +333,7 @@ pub fn evaluate_bundle(
     cases: &BTreeMap<String, Fixture>,
     bundle: &ReachabilityBundle,
     archetype: &str,
+    conformance_version: &str,
 ) -> Result<Scorecard, String> {
     if bundle.schema_version != 1 {
         return Err(format!(
@@ -398,6 +399,7 @@ pub fn evaluate_bundle(
 
     Ok(Scorecard {
         schema_version: 1,
+        conformance_version: conformance_version.to_string(),
         track: "reachability".to_string(),
         language: bundle.language.clone(),
         archetype: archetype.to_string(),
