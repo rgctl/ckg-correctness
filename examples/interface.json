@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "case": "interface",
+  "bodies": ["Invoke", "MemoryStore.Save", "SQLStore.Save", "UnusedStore.Save", "WrongSignature.Save", "main"],
+  "candidate_steps": [
+    ["main", "Invoke"],
+    ["Invoke", "MemoryStore.Save"],
+    ["Invoke", "SQLStore.Save"],
+    ["Invoke", "UnusedStore.Save"]
+  ],
+  "complete_roots": []
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Go runtime reachability submission, version 1",
+  "description": "Candidate execution projection for one named corpus boundary.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "case", "bodies", "candidate_steps", "complete_roots"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "case": {"type": "string", "minLength": 1},
+    "bodies": {"$ref": "#/$defs/names"},
+    "candidate_steps": {
+      "type": "array", "uniqueItems": true,
+      "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/name"}}
+    },
+    "complete_roots": {"$ref": "#/$defs/names"}
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "names": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
+  }
+}
