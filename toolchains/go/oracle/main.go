@@ -52,34 +52,48 @@ type Result struct {
 	Candidates   []Candidate            `json:"candidates"`
 }
 
-const modulePath = "proof/fixture"
+const defaultModulePath = "proof/fixture"
 
-func prefix(pkg *types.Package) string {
+func readModulePath(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return defaultModulePath
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) >= 2 && fields[0] == "module" {
+			return fields[1]
+		}
+	}
+	return defaultModulePath
+}
+
+func prefix(modulePath string, pkg *types.Package) string {
 	if pkg.Path() == modulePath {
 		return ""
 	}
 	return strings.TrimPrefix(pkg.Path(), modulePath+"/") + "."
 }
 
-func methodName(fn *types.Func) string {
+func methodName(modulePath string, fn *types.Func) string {
 	fn = fn.Origin()
 	sig := fn.Type().(*types.Signature)
 	if sig.Recv() == nil {
-		return prefix(fn.Pkg()) + fn.Name()
+		return prefix(modulePath, fn.Pkg()) + fn.Name()
 	}
-	typ := sig.Recv().Type()
+	typ := types.Unalias(sig.Recv().Type())
 	if ptr, ok := typ.(*types.Pointer); ok {
-		typ = ptr.Elem()
+		typ = types.Unalias(ptr.Elem())
 	}
 	if named, ok := typ.(*types.Named); ok {
-		return prefix(fn.Pkg()) + named.Obj().Name() + "." + fn.Name()
+		return prefix(modulePath, fn.Pkg()) + named.Obj().Name() + "." + fn.Name()
 	}
 	panic("fixture oracle requires a named source receiver")
 }
 
 // All but the last method-set index select embedded fields. The final field's
 // static type supplies the next contract, including methods inherited by that interface.
-func classify(sel *types.Selection, bodies map[*types.Func]bool, packages map[string]*types.Package) (Selection, error) {
+func classify(modulePath string, sel *types.Selection, bodies map[*types.Func]bool, packages map[string]*types.Package) (Selection, error) {
 	typ := sel.Recv()
 	indices := sel.Index()
 	for _, index := range indices[:len(indices)-1] {
@@ -91,38 +105,39 @@ func classify(sel *types.Selection, bodies map[*types.Func]bool, packages map[st
 	method := sel.Obj().(*types.Func)
 	if types.IsInterface(typ) {
 		field, ok := types.Unalias(typ).(*types.Named)
-		if !ok || packages[field.Obj().Pkg().Path()] != field.Obj().Pkg() || field.TypeArgs().Len() != 0 || field.Obj().Pkg().Scope().Lookup(field.Obj().Name()) != field.Obj() {
+		if !ok || field.Obj().Pkg() == nil || packages[field.Obj().Pkg().Path()] != field.Obj().Pkg() || field.TypeArgs().Len() != 0 || field.Obj().Pkg().Scope().Lookup(field.Obj().Name()) != field.Obj() {
 			return Selection{}, fmt.Errorf("embedded interface outside fixture inventory: %v", typ)
 		}
-		return Selection{"delegate", prefix(field.Obj().Pkg()) + field.Obj().Name() + "." + method.Name()}, nil
+		return Selection{"delegate", prefix(modulePath, field.Obj().Pkg()) + field.Obj().Name() + "." + method.Name()}, nil
 	}
 	if !bodies[method.Origin()] {
 		return Selection{}, fmt.Errorf("no fixture source body for %v", method)
 	}
-	return Selection{"body", methodName(method)}, nil
+	return Selection{"body", methodName(modulePath, method)}, nil
 }
 
 // Local imports are type-checked from the same source files passed to graph construction.
 // Share package objects so unexported method identity includes the declaring package.
 type loader struct {
-	root      string
-	build     build.Context
-	fset      *token.FileSet
-	fallback  types.Importer
-	packages  map[string]*types.Package
-	instances map[*ast.Ident]types.Instance
-	bodies    map[*types.Func]bool
-	result    Result
+	root       string
+	modulePath string
+	build      build.Context
+	fset       *token.FileSet
+	fallback   types.Importer
+	packages   map[string]*types.Package
+	instances  map[*ast.Ident]types.Instance
+	bodies     map[*types.Func]bool
+	result     Result
 }
 
 func (l *loader) Import(path string) (*types.Package, error) {
-	if path != modulePath && !strings.HasPrefix(path, modulePath+"/") {
+	if path != l.modulePath && !strings.HasPrefix(path, l.modulePath+"/") {
 		return l.fallback.Import(path)
 	}
 	if pkg := l.packages[path]; pkg != nil {
 		return pkg, nil
 	}
-	rel := strings.TrimPrefix(strings.TrimPrefix(path, modulePath), "/")
+	rel := strings.TrimPrefix(strings.TrimPrefix(path, l.modulePath), "/")
 	dir := filepath.Join(l.root, rel)
 	pkg, err := l.build.ImportDir(dir, 0)
 	if err != nil {
@@ -130,7 +145,7 @@ func (l *loader) Import(path string) (*types.Package, error) {
 	}
 	var syntax []*ast.File
 	for _, name := range pkg.GoFiles {
-		file := filepath.Join(rel, name)
+		file := filepath.ToSlash(filepath.Join(rel, name))
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
@@ -167,7 +182,7 @@ func (l *loader) Import(path string) (*types.Package, error) {
 				}
 				fn := info.Defs[d.Name].(*types.Func)
 				l.bodies[fn] = true
-				name := methodName(fn)
+				name := methodName(l.modulePath, fn)
 				if d.Recv == nil && d.Name.Name == "init" && initCount > 1 {
 					initIndex++
 					name = fmt.Sprintf("%s#%d", name, initIndex)
@@ -178,7 +193,7 @@ func (l *loader) Import(path string) (*types.Package, error) {
 				if d.Tok == token.TYPE {
 					for _, spec := range d.Specs {
 						t := spec.(*ast.TypeSpec)
-						owner := prefix(typed) + t.Name.Name
+						owner := prefix(l.modulePath, typed) + t.Name.Name
 						l.declare(owner, t.Name.Pos())
 						if iface, ok := t.Type.(*ast.InterfaceType); ok {
 							for _, field := range iface.Methods.List {
@@ -192,11 +207,17 @@ func (l *loader) Import(path string) (*types.Package, error) {
 				if d.Tok != token.VAR {
 					continue
 				}
+				blankIndex := 0
 				for _, spec := range d.Specs {
 					v := spec.(*ast.ValueSpec)
 					for i, expr := range v.Values {
-						name := prefix(typed) + v.Names[i].Name
-						if _, ok := expr.(*ast.CallExpr); ok {
+						rawName := v.Names[i].Name
+						if rawName == "_" {
+							blankIndex++
+							rawName = fmt.Sprintf("_#%d", blankIndex)
+						}
+						name := prefix(l.modulePath, typed) + rawName
+						if hasInitCall(expr) {
 							l.record(name, v.Names[i].Pos(), false, true)
 						}
 						l.literals(name, expr)
@@ -218,6 +239,24 @@ func (l *loader) record(name string, where token.Pos, literal, initializer bool)
 	l.result.Bodies = append(l.result.Bodies, Body{Name: name, File: pos.Filename, Start: pos.Offset, Literal: literal, Initializer: initializer})
 }
 
+func hasInitCall(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			return false
+		}
+		if _, isCall := n.(*ast.CallExpr); isCall {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func (l *loader) literals(owner string, node ast.Node) {
 	ordinal := 0
 	ast.Inspect(node, func(n ast.Node) bool {
@@ -230,8 +269,15 @@ func (l *loader) literals(owner string, node ast.Node) {
 }
 
 func check(dir, buildTags string) (Result, error) {
+	fset := token.NewFileSet()
+	ctx := build.Default
+	fallback := importer.Default()
+	if ctx.GOOS != runtime.GOOS || ctx.GOARCH != runtime.GOARCH {
+		fallback = importer.ForCompiler(fset, "source", nil)
+	}
+	modPath := readModulePath(dir)
 	l := loader{
-		root: dir, build: build.Default, fset: token.NewFileSet(), fallback: importer.Default(),
+		root: dir, modulePath: modPath, build: ctx, fset: fset, fallback: fallback,
 		packages:  make(map[string]*types.Package),
 		instances: make(map[*ast.Ident]types.Instance),
 		bodies:    make(map[*types.Func]bool),
@@ -240,7 +286,7 @@ func check(dir, buildTags string) (Result, error) {
 	if buildTags != "" {
 		l.build.BuildTags = strings.Split(buildTags, ",")
 	}
-	if _, err := l.Import(modulePath); err != nil {
+	if _, err := l.Import(modPath); err != nil {
 		return l.result, err
 	}
 	var concreteTypes, interfaceTypes []*types.Named
@@ -265,7 +311,7 @@ func check(dir, buildTags string) (Result, error) {
 	seen := make(map[string]bool)
 	for _, inst := range l.instances {
 		n, ok := types.Unalias(inst.Type).(*types.Named)
-		if !ok || n.TypeArgs().Len() == 0 || l.packages[n.Obj().Pkg().Path()] == nil || seen[n.String()] {
+		if !ok || n.TypeArgs().Len() == 0 || n.Obj().Pkg() == nil || l.packages[n.Obj().Pkg().Path()] == nil || seen[n.String()] {
 			continue
 		}
 		seen[n.String()] = true
@@ -276,9 +322,9 @@ func check(dir, buildTags string) (Result, error) {
 		}
 	}
 	for _, concrete := range concreteTypes {
-		name := prefix(concrete.Obj().Pkg()) + concrete.Obj().Name()
+		name := prefix(l.modulePath, concrete.Obj().Pkg()) + concrete.Obj().Name()
 		for _, ifaceType := range interfaceTypes {
-			interfaceName := prefix(ifaceType.Obj().Pkg()) + ifaceType.Obj().Name()
+			interfaceName := prefix(l.modulePath, ifaceType.Obj().Pkg()) + ifaceType.Obj().Name()
 			iface := ifaceType.Underlying().(*types.Interface)
 			if !iface.IsMethodSet() {
 				continue
@@ -295,12 +341,12 @@ func check(dir, buildTags string) (Result, error) {
 					if selection == nil {
 						return l.result, fmt.Errorf("missing compiler method selection")
 					}
-					selected, err := classify(selection, l.bodies, l.packages)
+					selected, err := classify(l.modulePath, selection, l.bodies, l.packages)
 					if err != nil {
 						return l.result, err
 					}
 					l.result.Candidates = append(l.result.Candidates, Candidate{
-						Receiver:  types.TypeString(receiver, func(p *types.Package) string { return strings.TrimSuffix(prefix(p), ".") }),
+						Receiver:  types.TypeString(receiver, func(p *types.Package) string { return strings.TrimSuffix(prefix(l.modulePath, p), ".") }),
 						Concrete:  name,
 						Interface: interfaceName,
 						Contract:  interfaceName + "." + requirement.Name(),

@@ -132,9 +132,9 @@ The trusted components and unproved premises remain visible.
 
 ## Evidence and references
 
-The finite [reference model](../../runner/reachability.rs) and its [three-body
-checks](../../runner/finite_model.rs) exercise the inference independently of
-any analyzer. See the [reachability interchange format](../reachability.md)
+The finite [reference model](../../../runner/reachability.rs) and its [three-body
+checks](../../../runner/finite_model.rs) exercise the inference independently of
+any analyzer. See the [reachability interchange format](../format.md)
 for the meaning of a submitted candidate graph and its coverage declarations.
 
 - [Cousot and Cousot, POPL 1977](https://www.di.ens.fr/~cousot/COUSOTpapers/POPL77.shtml)

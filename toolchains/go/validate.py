@@ -1,4 +1,4 @@
-"""Check the Go corpus against the installed compiler and native witnesses."""
+"""Validate Go reachability and CPG corpora against the installed Go toolchain."""
 import json
 import os
 from pathlib import Path
@@ -6,12 +6,20 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-CORPUS = ROOT / "corpora/go"
+REACHABILITY_CORPUS = ROOT / "corpora/reachability/go"
+CPG_CORPUS = ROOT / "corpora/cpg/go"
+VALID_TIERS = {"L1", "L2", "L3"}
 
 
 def run(args, env, directory):
-    return subprocess.run(args, cwd=directory, env=env, check=True,
-                          text=True, stdout=subprocess.PIPE).stdout
+    return subprocess.run(
+        args,
+        cwd=directory,
+        env=env,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    ).stdout
 
 
 def equal(actual, expected, label):
@@ -48,8 +56,11 @@ def selections(oracle):
     return contracts, conformers, receivers
 
 
-def validate(name, case, oracle_path, tmp, base):
-    src = CORPUS / case.get("directory", name)
+def validate_reachability_case(name, case, oracle_path, tmp, base):
+    tier = case.get("tier")
+    if tier not in VALID_TIERS:
+        raise ValueError(f"invalid or missing tier {tier!r}")
+    src = REACHABILITY_CORPUS / case.get("directory", name)
     env = dict(base, GO111MODULE="on" if (src / "go.mod").exists() else "off")
     tags = case.get("build_tags", "")
     target = case.get("cross_compile")
@@ -71,12 +82,30 @@ def validate(name, case, oracle_path, tmp, base):
 
     known = {b["name"] for b in oracle["bodies"] if b["file"] not in omitted}
     expected_targets = set()
+    required_pairs = set()
     for site in case["sites"]:
         targets = contracts[site["contract"]] if "contract" in site else set(site["targets"])
         if not targets or ("contract" in site and "targets" in site):
             raise ValueError(f"invalid targets for {site}")
         equal(({site["caller"]} | targets) - known, set(), "missing source bodies")
         expected_targets.update(targets)
+        for target_name in targets:
+            required_pairs.add((site["caller"], target_name))
+
+    forbidden = case.get("forbidden_targets", [])
+    if not forbidden:
+        raise ValueError("missing forbidden_targets negative control")
+    for entry in forbidden:
+        targets = set(entry["targets"])
+        if not targets:
+            raise ValueError(f"empty forbidden_targets entry: {entry}")
+        equal(({entry["caller"]} | targets) - known, set(), "missing forbidden source bodies")
+        for target_name in targets:
+            if (entry["caller"], target_name) in required_pairs:
+                raise ValueError(
+                    f"contradictory required and forbidden pair: {entry['caller']} -> {target_name}"
+                )
+
     witnesses = set(case["witnesses"])
     if target:
         equal((case.get("args", []), witnesses), ([], set()), "cross-build witness inputs")
@@ -89,12 +118,42 @@ def validate(name, case, oracle_path, tmp, base):
     equal(witnesses - outside - expected_targets, set(), "unaccounted in-boundary witnesses")
 
 
+def validate_cpg_corpus(tmp, base):
+    if not CPG_CORPUS.exists():
+        return 0
+    specs = sorted(CPG_CORPUS.glob("*.go"))
+    if not specs:
+        return 0
+    env = dict(base, GO111MODULE="off")
+    for spec in specs:
+        out = tmp / f"cpg_{spec.stem}.a"
+        try:
+            run(["go", "build", "-o", out, str(spec)], env, CPG_CORPUS)
+        except subprocess.CalledProcessError as error:
+            raise SystemExit(f"cpg/{spec.name}: {error}") from error
+    try:
+        run(["go", "build", "-o", tmp / "cpg_pkg.a", "."], env, CPG_CORPUS)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"cpg/go package build: {error}") from error
+    return len(specs)
+
+
 def main():
-    cases = json.loads((CORPUS / "expectations.json").read_text())
-    equal({p.name for p in CORPUS.iterdir() if p.is_dir()},
-          {case.get("directory", name) for name, case in cases.items()}, "fixture directories")
-    env = dict(os.environ, GOFLAGS="", GOWORK="off", GOPROXY="off", GOSUMDB="off",
-               GOTOOLCHAIN="local", GOENV="off")
+    cases = json.loads((REACHABILITY_CORPUS / "expectations.json").read_text())
+    equal(
+        {p.name for p in REACHABILITY_CORPUS.iterdir() if p.is_dir()},
+        {case.get("directory", name) for name, case in cases.items()},
+        "fixture directories",
+    )
+    env = dict(
+        os.environ,
+        GOFLAGS="",
+        GOWORK="off",
+        GOPROXY="off",
+        GOSUMDB="off",
+        GOTOOLCHAIN="local",
+        GOENV="off",
+    )
     for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
         env.pop(key, None)
     with tempfile.TemporaryDirectory() as directory:
@@ -103,12 +162,17 @@ def main():
         run(["go", "build", "-o", oracle, ROOT / "toolchains/go/oracle/main.go"], env, ROOT)
         for name, case in cases.items():
             try:
-                validate(name, case, oracle, tmp, env)
+                validate_reachability_case(name, case, oracle, tmp, env)
             except (ValueError, KeyError, subprocess.CalledProcessError) as error:
                 raise SystemExit(f"{name}: {error}") from error
+        cpg_count = validate_cpg_corpus(tmp, env)
     cross = sum("cross_compile" in case for case in cases.values())
-    print(f"{len(cases)} configurations passed ({len(cases) - cross} native, {cross} cross-builds)"
-          f" with {run(['go', 'version'], env, ROOT).strip()}")
+    go_ver = run(["go", "version"], env, ROOT).strip()
+    print(
+        f"reachability: {len(cases)} configurations passed "
+        f"({len(cases) - cross} native, {cross} cross-builds); "
+        f"cpg: {cpg_count} Go specs compiled cleanly with {go_ver}"
+    )
 
 
 if __name__ == "__main__":

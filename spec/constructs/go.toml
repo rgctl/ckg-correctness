@@ -1,0 +1,33 @@
+# Tool-agnostic Go control-flow and binding construct catalog (#293 Strategy C).
+# Derived from the Go Language Specification (https://go.dev/ref/spec).
+# Every listed construct must be covered by at least one spec in corpora/cpg/go/.
+
+language = "go"
+
+constructs = [
+  "if_statement",
+  "for_statement",
+  "range_clause",
+  "break_statement",
+  "continue_statement",
+  "expression_switch_statement",
+  "fallthrough_statement",
+  "return_statement",
+  "defer_statement",
+  "goto_statement",
+  "short_circuit_expression",
+  "select_statement",
+  "error_return_check",
+  "panic_recover",
+  "short_var_declaration",
+  "assignment_statement",
+  "lexical_block_shadowing",
+  "pointer_dereference_write",
+  "call_expression",
+  "method_selector_call",
+  "interface_dispatch",
+  "function_value_call",
+  "func_literal_closure",
+  "go_statement",
+  "reflect_method_call",
+]

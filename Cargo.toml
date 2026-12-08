@@ -6,7 +6,7 @@ license = "MIT"
 publish = false
 
 [[bin]]
-name = "reachability"
+name = "ckg-conformance"
 path = "runner/main.rs"
 
 [dependencies]

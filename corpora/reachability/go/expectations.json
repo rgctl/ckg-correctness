@@ -1,0 +1,431 @@
+{
+  "direct": {
+    "tier": "L1",
+    "witnesses": ["Target"],
+    "sites": [{"caller": "Invoke", "rule": "S3", "targets": ["Target"]}],
+    "forbidden_targets": [{"caller": "Target", "targets": ["Invoke"]}]
+  },
+  "interface": {
+    "tier": "L2",
+    "receivers": {"Store.Save": ["*MemoryStore", "SQLStore", "*SQLStore", "UnusedStore", "*UnusedStore"]},
+    "witnesses": ["MemoryStore.Save", "SQLStore.Save"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Store.Save"}],
+    "contracts": {"Store.Save": ["MemoryStore.Save", "SQLStore.Save", "UnusedStore.Save"]},
+    "conformers": {"Store": ["MemoryStore", "SQLStore", "UnusedStore"]},
+    "forbidden_targets": [{"caller": "Invoke", "targets": ["WrongSignature.Save"]}]
+  },
+  "split_interface": {
+    "tier": "L2",
+    "witnesses": ["SQLStore.Save"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Store.Save"}],
+    "contracts": {"Store.Save": ["SQLStore.Save"]},
+    "conformers": {"Store": ["SQLStore"]},
+    "forbidden_targets": [{"caller": "SQLStore.Save", "targets": ["Invoke"]}]
+  },
+  "promotion": {
+    "tier": "L2",
+    "witnesses": ["Base.Save"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Store.Save"}],
+    "contracts": {"Store.Save": ["Base.Save"]},
+    "conformers": {"Store": ["Base", "Outer"]},
+    "forbidden_targets": [{"caller": "Base.Save", "targets": ["Invoke"]}]
+  },
+  "named_type": {
+    "tier": "L2",
+    "witnesses": ["Token.Save"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Store.Save"}],
+    "contracts": {"Store.Save": ["Token.Save"]},
+    "conformers": {"Store": ["Token"]},
+    "forbidden_targets": [{"caller": "Token.Save", "targets": ["Invoke"]}]
+  },
+  "embedded_interface": {
+    "tier": "L2",
+    "selected_files": ["main.go"],
+    "witnesses": ["A.Run", "B.Run"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Service.Run"}],
+    "contracts": {"Service.Run": ["A.Run", "B.Run"], "Runner.Run": ["A.Run", "B.Run"], "Service.Close": ["Wrapper.Close"], "Other.Run": ["Counter.Run"]},
+    "conformers": {"Runner": ["A", "B", "Wrapper"], "Service": ["Wrapper"], "Other": ["Counter"]},
+    "forbidden_targets": [{"caller": "Invoke", "targets": ["Counter.Run", "Wrapper.Close"]}]
+  },
+  "callback": {
+    "tier": "L2",
+    "witnesses": ["Target"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["Target"]}],
+    "forbidden_targets": [{"caller": "Target", "targets": ["Invoke"]}]
+  },
+  "reflection": {
+    "tier": "L3",
+    "witnesses": ["SQLStore.Save"],
+    "sites": [{"caller": "Invoke", "rule": "GO-R", "targets": ["SQLStore.Save"]}],
+    "forbidden_targets": [{"caller": "SQLStore.Save", "targets": ["Invoke"]}]
+  },
+  "external_callback": {
+    "tier": "L3",
+    "omitted_files": ["dependency.go"],
+    "outside_witnesses": ["Target"],
+    "witnesses": ["Target", "ReturnedTarget"],
+    "sites": [{"caller": "Invoke", "rule": "GO-B", "targets": ["ReturnedTarget"]}],
+    "forbidden_targets": [{"caller": "ReturnedTarget", "targets": ["Invoke"]}]
+  },
+  "included_dependency": {
+    "tier": "L2",
+    "directory": "external_callback",
+    "witnesses": ["Target", "ReturnedTarget"],
+    "sites": [{"caller": "Invoke", "rule": "GO-B", "targets": ["DependencyInvoke", "Supply", "ReturnedTarget"]}, {"caller": "DependencyInvoke", "rule": "GO-B", "targets": ["Target"]}],
+    "forbidden_targets": [{"caller": "Supply", "targets": ["Target"]}, {"caller": "ReturnedTarget", "targets": ["Invoke"]}]
+  },
+  "reflection_dynamic": {
+    "tier": "L3",
+    "witnesses": ["SQLStore.Load", "SQLStore.Save"],
+    "sites": [{"caller": "ByName", "rule": "GO-R", "targets": ["SQLStore.Load", "SQLStore.Save"]}],
+    "forbidden_targets": [{"caller": "SQLStore.Load", "targets": ["SQLStore.Save", "ByName"]}]
+  },
+  "activation": {
+    "tier": "L2",
+    "witnesses": ["Boot", "AsyncTarget", "DeferredTarget"],
+    "sites": [{"caller": "init", "rule": "GO-A", "targets": ["Boot"]}, {"caller": "Spawn", "rule": "GO-A", "targets": ["AsyncTarget"]}, {"caller": "Later", "rule": "GO-A", "targets": ["DeferredTarget"]}],
+    "forbidden_targets": [{"caller": "Boot", "targets": ["AsyncTarget", "DeferredTarget"]}, {"caller": "Spawn", "targets": ["DeferredTarget"]}]
+  },
+  "callable_storage": {
+    "tier": "L2",
+    "witnesses": ["Make.func1", "Worker.Run"],
+    "sites": [{"caller": "Dispatch", "rule": "GO-F", "targets": ["Make.func1"]}, {"caller": "Make.func1", "rule": "GO-F", "targets": ["Worker.Run"]}],
+    "forbidden_targets": [{"caller": "Worker.Run", "targets": ["Dispatch", "Make"]}]
+  },
+  "generic_constraint": {
+    "tier": "L2",
+    "selected_files": ["main.go"],
+    "witnesses": ["First.Run", "Second.Run"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "Runner.Run"}],
+    "contracts": {"Runner.Run": ["First.Run", "Second.Run"]},
+    "conformers": {"Runner": ["First", "Second"]},
+    "forbidden_targets": [{"caller": "First.Run", "targets": ["Second.Run", "Invoke"]}]
+  },
+  "build_default": {
+    "tier": "L2",
+    "directory": "build_tags",
+    "build_tags": "",
+    "selected_files": ["main.go", "default.go"],
+    "witnesses": ["Default.Run"],
+    "sites": [{"caller": "Invoke", "rule": "GO-C", "contract": "Runner.Run"}],
+    "contracts": {"Runner.Run": ["Default.Run"]},
+    "conformers": {"Runner": ["Default"]},
+    "forbidden_targets": [{"caller": "Default.Run", "targets": ["Invoke"]}]
+  },
+  "build_alternate": {
+    "tier": "L2",
+    "directory": "build_tags",
+    "build_tags": "proofalt",
+    "selected_files": ["main.go", "alternate.go"],
+    "witnesses": ["Alternate.Run"],
+    "sites": [{"caller": "Invoke", "rule": "GO-C", "contract": "Runner.Run"}],
+    "contracts": {"Runner.Run": ["Alternate.Run"]},
+    "conformers": {"Runner": ["Alternate"]},
+    "forbidden_targets": [{"caller": "Alternate.Run", "targets": ["Invoke"]}]
+  },
+  "function_transfers": {
+    "tier": "L2",
+    "selected_files": ["main.go"],
+    "witnesses": ["FieldTarget", "ChannelTarget", "Before", "After"],
+    "sites": [{"caller": "ThroughField", "rule": "GO-F", "targets": ["FieldTarget"]}, {"caller": "Receive", "rule": "GO-F", "targets": ["ChannelTarget"]}, {"caller": "Rebind", "rule": "GO-F", "targets": ["Rebind.func1"]}, {"caller": "Rebind.func1", "rule": "GO-F", "targets": ["Before", "After"]}],
+    "forbidden_targets": [{"caller": "ThroughField", "targets": ["ChannelTarget"]}, {"caller": "FieldTarget", "targets": ["Before"]}]
+  },
+  "reflect_values": {
+    "tier": "L3",
+    "selected_files": ["main.go"],
+    "witnesses": ["Ops.Alpha", "Ops.Beta", "Variadic", "Bridge", "Stored"],
+    "sites": [{"caller": "Indexed", "rule": "GO-R", "targets": ["Ops.Alpha", "Ops.Beta"]}, {"caller": "Spread", "rule": "GO-R", "targets": ["Variadic"]}, {"caller": "UseMade", "rule": "GO-R", "targets": ["Bridge"]}, {"caller": "ReadBack", "rule": "GO-R", "targets": ["Stored"]}],
+    "forbidden_targets": [{"caller": "Ops.Alpha", "targets": ["Variadic", "Stored"]}]
+  },
+  "reflect_input": {
+    "tier": "L3",
+    "witnesses": ["API.Ping", "Reject.func1"],
+    "sites": [{"caller": "SelectName", "rule": "GO-R", "targets": ["API.Ping", "API.Echo"]}, {"caller": "Reject", "rule": "GO-A", "targets": ["Reject.func1"]}],
+    "forbidden_targets": [{"caller": "SelectName", "targets": ["NeedsArgument"]}, {"caller": "API.Ping", "targets": ["Reject.func1"]}],
+    "args": ["Ping", "absent"]
+  },
+  "generic_receiver": {
+    "tier": "L2",
+    "receivers": {"Text.Read": ["Box[string]", "*Box[string]"]},
+    "witnesses": ["Box.Read"],
+    "sites": [{"caller": "Consume", "rule": "GO-I", "contract": "Text.Read"}],
+    "contracts": {"Text.Read": ["Box.Read"]},
+    "conformers": {"Text": ["Box"]},
+    "forbidden_targets": [{"caller": "Box.Read", "targets": ["Consume"]}]
+  },
+  "returned_interface": {
+    "tier": "L3",
+    "receivers": {"Task.Run": ["*NilTask"]},
+    "selected_files": ["main.go", "supplier.go"],
+    "witnesses": ["NilTask.Run"],
+    "sites": [{"caller": "InvokeReturned", "rule": "GO-B", "contract": "Task.Run"}],
+    "contracts": {"Task.Run": ["NilTask.Run"]},
+    "conformers": {"Task": ["NilTask"]},
+    "omitted_files": ["supplier.go"],
+    "forbidden_targets": [{"caller": "NilTask.Run", "targets": ["InvokeReturned"]}]
+  },
+  "initializers": {
+    "tier": "L2",
+    "witnesses": ["hook.func1", "PackageTarget", "First", "Second"],
+    "sites": [{"caller": "initialized", "rule": "GO-A", "targets": ["Initialize"]}, {"caller": "Initialize", "rule": "GO-A", "targets": ["hook.func1"]}, {"caller": "hook.func1", "rule": "GO-A", "targets": ["PackageTarget"]}, {"caller": "init#1", "rule": "GO-A", "targets": ["First"]}, {"caller": "init#2", "rule": "GO-A", "targets": ["Second"]}],
+    "forbidden_targets": [{"caller": "init#1", "targets": ["Second"]}, {"caller": "First", "targets": ["PackageTarget"]}]
+  },
+  "iteration": {
+    "tier": "L2",
+    "selected_files": ["main.go"],
+    "witnesses": ["Sequence", "Visit"],
+    "sites": [{"caller": "RangeOver", "rule": "GO-A", "targets": ["Sequence"]}, {"caller": "Sequence", "rule": "GO-A", "targets": ["Visit"]}],
+    "forbidden_targets": [{"caller": "Visit", "targets": ["RangeOver", "Sequence"]}]
+  },
+  "registration": {
+    "tier": "L3",
+    "outside_witnesses": ["Tick"],
+    "witnesses": ["Handler", "Tick"],
+    "sites": [{"caller": "Tick", "rule": "GO-A", "targets": ["events.Dispatch"]}, {"caller": "events.Dispatch", "rule": "GO-A", "targets": ["Handler"]}],
+    "forbidden_targets": [{"caller": "Handler", "targets": ["Tick", "events.Dispatch"]}]
+  },
+  "package_identity": {
+    "tier": "L2",
+    "receivers": {"api.Sealed.hidden": ["*Relay", "Relay", "*api.Inner"]},
+    "witnesses": ["api.Inner.hidden"],
+    "sites": [{"caller": "api.Invoke", "rule": "GO-I", "contract": "api.Sealed.hidden"}, {"caller": "main", "rule": "GO-C", "targets": ["api.Invoke"]}],
+    "contracts": {"api.Sealed.hidden": ["api.Inner.hidden"]},
+    "conformers": {"api.Sealed": ["Relay", "api.Inner"]},
+    "selected_files": ["api/api.go", "main.go"],
+    "forbidden_targets": [{"caller": "api.Invoke", "targets": ["Decoy.hidden"]}]
+  },
+  "cgo_enabled": {
+    "tier": "L2",
+    "witnesses": ["CgoBuild"],
+    "sites": [{"caller": "Select", "rule": "GO-C", "targets": ["CgoBuild"]}],
+    "directory": "build_cgo",
+    "cgo": true,
+    "selected_files": ["main.go", "enabled.go"],
+    "forbidden_targets": [{"caller": "CgoBuild", "targets": ["Select"]}]
+  },
+  "cgo_disabled": {
+    "tier": "L2",
+    "witnesses": ["PureBuild"],
+    "sites": [{"caller": "Select", "rule": "GO-C", "targets": ["PureBuild"]}],
+    "directory": "build_cgo",
+    "cgo": false,
+    "selected_files": ["main.go", "disabled.go"],
+    "forbidden_targets": [{"caller": "PureBuild", "targets": ["Select"]}]
+  },
+  "linux_amd64": {
+    "tier": "L2",
+    "directory": "platform_factory",
+    "cross_compile": {"goos": "linux", "goarch": "amd64"},
+    "cgo": false,
+    "selected_files": ["main.go", "factory_linux_amd64.go"],
+    "witnesses": [],
+    "sites": [{"caller": "Invoke", "rule": "GO-C", "targets": ["LinuxAMD64"]}],
+    "forbidden_targets": [{"caller": "LinuxAMD64", "targets": ["Invoke"]}]
+  },
+  "windows_arm64": {
+    "tier": "L2",
+    "directory": "platform_factory",
+    "cross_compile": {"goos": "windows", "goarch": "arm64"},
+    "cgo": false,
+    "selected_files": ["main.go", "factory_windows_arm64.go"],
+    "witnesses": [],
+    "sites": [{"caller": "Invoke", "rule": "GO-C", "targets": ["WindowsARM64"]}],
+    "forbidden_targets": [{"caller": "WindowsARM64", "targets": ["Invoke"]}]
+  },
+  "capture_pointer": {
+    "tier": "L2",
+    "witnesses": ["B"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["B"]}],
+    "forbidden_targets": [{"caller": "B", "targets": ["Invoke"]}, {"caller": "A", "targets": ["B"]}]
+  },
+  "capture_shadow": {
+    "tier": "L2",
+    "witnesses": ["B"],
+    "sites": [{"caller": "Invoke.func1", "rule": "GO-F", "targets": ["B"]}],
+    "forbidden_targets": [{"caller": "Invoke.func1", "targets": ["Pick"]}, {"caller": "B", "targets": ["Invoke"]}]
+  },
+  "implicit_receiver": {
+    "tier": "L2",
+    "witnesses": ["B", "C"],
+    "sites": [
+      {"caller": "Invoke", "rule": "GO-F", "targets": ["B"]},
+      {"caller": "Stored", "rule": "GO-F", "targets": ["C"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "Invoke", "targets": ["C"]},
+      {"caller": "Stored", "targets": ["B"]}
+    ]
+  },
+  "unnamed_formals": {
+    "tier": "L2",
+    "witnesses": ["B"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["B"]}],
+    "forbidden_targets": [{"caller": "B", "targets": ["Invoke"]}]
+  },
+  "variadic_formals": {
+    "tier": "L2",
+    "witnesses": ["B"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["B"]}],
+    "forbidden_targets": [{"caller": "B", "targets": ["Invoke"]}]
+  },
+  "method_init": {
+    "tier": "L2",
+    "witnesses": ["W.init"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["W.init"]}],
+    "forbidden_targets": [{"caller": "W.init", "targets": ["Invoke"]}]
+  },
+  "bound_receiver": {
+    "tier": "L2",
+    "witnesses": ["A", "B", "C"],
+    "sites": [
+      {"caller": "W.Run", "rule": "GO-F", "targets": ["A", "B", "C"]},
+      {"caller": "Invoke", "rule": "GO-F", "targets": ["W.Run"]},
+      {"caller": "Expression", "rule": "GO-F", "targets": ["W.Run"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "B", "targets": ["Invoke"]},
+      {"caller": "C", "targets": ["Expression"]}
+    ]
+  },
+  "multi_arguments": {
+    "tier": "L2",
+    "witnesses": ["A", "B"],
+    "sites": [
+      {"caller": "Apply", "rule": "GO-F", "targets": ["A", "B"]},
+      {"caller": "Invoke", "rule": "GO-F", "targets": ["Apply", "Pair"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "B", "targets": ["Apply"]},
+      {"caller": "Pair", "targets": ["B"]}
+    ]
+  },
+  "range_capture": {
+    "tier": "L2",
+    "witnesses": ["Visit"],
+    "sites": [
+      {"caller": "Sequence", "rule": "GO-A", "targets": ["Sequence.func1"]},
+      {"caller": "Sequence.func1", "rule": "GO-A", "targets": ["Visit"]}
+    ],
+    "forbidden_targets": [{"caller": "Visit", "targets": ["Sequence"]}]
+  },
+  "receive_write": {
+    "tier": "L2",
+    "witnesses": ["B"],
+    "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["B"]}],
+    "forbidden_targets": [{"caller": "B", "targets": ["Invoke"]}]
+  },
+  "call_binding": {
+    "tier": "L2",
+    "selected_files": ["foreign/foreign.go", "main.go"],
+    "witnesses": ["B"],
+    "sites": [
+      {"caller": "Field", "rule": "GO-F", "targets": ["B"]},
+      {"caller": "Qualified", "rule": "GO-F", "targets": ["B"]},
+      {"caller": "Result", "rule": "GO-F", "targets": ["B"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "B", "targets": ["Field", "Qualified", "Result"]}
+    ]
+  },
+  "reflect_storage": {
+    "tier": "L3",
+    "witnesses": ["Target"],
+    "sites": [{"caller": "Invoke", "rule": "GO-R", "targets": ["Target"]}],
+    "forbidden_targets": [{"caller": "Target", "targets": ["Invoke"]}]
+  },
+  "reflect_external": {
+    "tier": "L3",
+    "selected_files": ["driver.go", "main.go"],
+    "omitted_files": ["driver.go"],
+    "witnesses": ["Target"],
+    "sites": [{"caller": "Invoke", "rule": "GO-B", "targets": ["Target"]}],
+    "forbidden_targets": [{"caller": "Target", "targets": ["Invoke"]}]
+  },
+  "makefunc_storage": {
+    "tier": "L3",
+    "witnesses": ["Bridge"],
+    "sites": [{"caller": "Invoke", "rule": "GO-R", "targets": ["Bridge"]}],
+    "forbidden_targets": [{"caller": "Bridge", "targets": ["Invoke"]}]
+  },
+  "alias_receiver": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "alias_array_sum": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "struct_group": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "struct_tag": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "iface_embed_anon": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "generic_alias": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "generic_iface": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "generic_chan": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "generic_mixed": {
+    "tier": "L2",
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
+  },
+  "import_alias": {
+    "tier": "L2",
+    "selected_files": ["api/types.go", "main.go"],
+    "witnesses": ["W.M"],
+    "sites": [{"caller": "Invoke", "rule": "GO-I", "contract": "I.M"}],
+    "contracts": {"I.M": ["W.M"]},
+    "conformers": {"I": ["W"]},
+    "forbidden_targets": [{"caller": "Invoke", "targets": ["api.Foreign.Different"]}, {"caller": "W.M", "targets": ["Invoke"]}]
+  }
+}
