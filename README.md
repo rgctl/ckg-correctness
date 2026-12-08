@@ -20,3 +20,18 @@ The Rust tests exercise the reference interpretation and exhaustively check the 
 An analyzer can export its interpreted candidate steps in the [reachability submission format](spec/reachability.md). The runner checks each required caller-to-body path and allows extra candidates. For example, the interface fixture requires a path to `UnusedStore.Save` even though its native execution only enters the other two implementations. Passing the finite corpus establishes fixture conformance. A language-wide guarantee also requires discharging the proof premises for every execution admitted by the boundary.
 
 Analyzer-specific extraction, typed edge projection, snapshot persistence, and update tests belong with each analyzer.
+
+## Test rgctl through its public CLI
+
+From this repository, point `RGCTL_BIN` at an rgctl binary that supports
+`cpg reachability`.
+
+```sh
+RGCTL_BIN=/path/to/rgctl python3 adapters/rgctl/test_go_reachability.py
+```
+
+The adapter discovers the interface fixture, resolves symbol IDs with `find`,
+and queries the combined graph through `cpg reachability`. It checks the
+manifest's required candidates, including the unused conformer, and tests
+exclusion and unknown coverage. This test runs from a standalone checkout with
+Python and the rgctl executable.
