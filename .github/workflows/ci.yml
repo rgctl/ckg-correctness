@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   conformance:
-    name: Runner, Go toolchains, and adversarial baselines
+    name: Runner, Go toolchain, isolation, and adversarial baselines
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -29,45 +29,41 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Enforce tool-agnostic isolation in runner/, spec/, and toolchains/
+        run: |
+          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/; then
+            echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, or toolchains/"
+            exit 1
+          fi
 
-      - name: Run Rust runner tests (warnings denied)
+      - name: Build and test all Rust binaries (warnings denied)
         env:
           RUSTFLAGS: "-D warnings"
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          cargo build --locked --bins
 
       - name: Validate schemas, contracts, 24-language matrix, and corpora
-        run: cargo run --locked -- validate
+        run: cargo run --locked --bin ckg-conformance -- validate
 
       - name: Validate Go reachability & CPG corpora with Go compiler
-        run: python3 toolchains/go/validate.py
+        run: cargo run --locked --bin go-toolchain-validate
 
       - name: Verify example reachability submission
         run: |
-          cargo run --locked -- reachability check interface examples/reachability/interface.json
-          cargo run --locked -- reachability assess interface examples/reachability/interface.json Invoke UnusedStore.Save
+          cargo run --locked --bin ckg-conformance -- reachability check interface examples/reachability/interface.json
+          cargo run --locked --bin ckg-conformance -- reachability assess interface examples/reachability/interface.json Invoke UnusedStore.Save
 
       - name: Verify adversarial baselines (empty_graph & complete_graph)
         run: |
           mkdir -p scorecards
-          python3 adapters/empty_graph/run.py cpg --language go --out scorecards/empty_cpg.json
-          python3 adapters/complete_graph/run.py cpg --language go --out scorecards/complete_cpg.json
-          python3 adapters/empty_graph/run.py reachability --language go --out scorecards/empty_reach.json
-          python3 adapters/complete_graph/run.py reachability --language go --out scorecards/complete_reach.json
+          cargo run --locked --bin empty-graph-adapter -- cpg --language go --out scorecards/empty_cpg.json
+          cargo run --locked --bin complete-graph-adapter -- cpg --language go --out scorecards/complete_cpg.json
+          cargo run --locked --bin empty-graph-adapter -- reachability --language go --out scorecards/empty_reach.json
+          cargo run --locked --bin complete-graph-adapter -- reachability --language go --out scorecards/complete_reach.json
 
-          cargo run --locked -- cpg eval --format json --out scorecards/empty_cpg.scorecard.json --assert-baseline empty scorecards/empty_cpg.json
-          cargo run --locked -- cpg eval --format json --out scorecards/complete_cpg.scorecard.json --assert-baseline complete scorecards/complete_cpg.json
-          cargo run --locked -- reachability eval --format json --out scorecards/empty_reach.scorecard.json --assert-baseline empty scorecards/empty_reach.json
-          cargo run --locked -- reachability eval --format json --out scorecards/complete_reach.scorecard.json --assert-baseline complete scorecards/complete_reach.json
-          cargo run --locked -- report --in scorecards/empty_cpg.scorecard.json --format markdown --out scorecards/empty_cpg.scorecard.md
-
-      - name: Byte-compile Python adapters and validators
-        run: |
-          python3 -m py_compile \
-            adapters/empty_graph/run.py \
-            adapters/complete_graph/run.py \
-            adapters/rgctl/run.py \
-            toolchains/go/validate.py
+          cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/empty_cpg.scorecard.json --assert-baseline empty scorecards/empty_cpg.json
+          cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/complete_cpg.scorecard.json --assert-baseline complete scorecards/complete_cpg.json
+          cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/empty_reach.scorecard.json --assert-baseline empty scorecards/empty_reach.json
+          cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/complete_reach.scorecard.json --assert-baseline complete scorecards/complete_reach.json
+          cargo run --locked --bin ckg-conformance -- report --in scorecards/empty_cpg.scorecard.json --format markdown --out scorecards/empty_cpg.scorecard.md

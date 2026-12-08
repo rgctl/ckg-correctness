@@ -65,7 +65,7 @@ rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json
 If you modify files under `openspec/`, also run:
 
 ```sh
-OPENSPEC_TELEMETRY=0 openspec validate --strict
+OPENSPEC_TELEMETRY=0 openspec validate --all --strict
 ```
 
 ## 5. Commit & PR Policy
