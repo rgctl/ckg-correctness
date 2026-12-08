@@ -3,7 +3,7 @@ use crate::{
     matrix::Registry,
     report::{Counters, ItemScore, Scorecard, ToolInfo},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
@@ -73,7 +73,20 @@ pub struct ParsedSpec {
     pub contract: String,
     pub constructs: Vec<String>,
     pub exhaustive: bool,
+    pub sites: BTreeMap<String, usize>,
     pub assertions: Vec<Assertion>,
+}
+
+impl ParsedSpec {
+    pub fn data_dep_vars(&self) -> BTreeSet<String> {
+        let mut vars = BTreeSet::new();
+        for assertion in &self.assertions {
+            if let Assertion::DataDep(_, _, v) | Assertion::NoDataDep(_, _, v) = assertion {
+                vars.insert(v.clone());
+            }
+        }
+        vars
+    }
 }
 
 fn extract_directive(line: &str) -> Option<&str> {
@@ -209,6 +222,7 @@ pub fn parse_spec_file(path: &Path) -> Result<ParsedSpec, String> {
         contract,
         constructs,
         exhaustive,
+        sites,
         assertions,
     })
 }
@@ -298,14 +312,14 @@ pub fn validate_cpg_corpora(root: &Path, registry: &Registry) -> Result<usize, S
     Ok(total_specs)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SiteLoc {
     pub file: String,
     pub line: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecGraph {
     pub status: String,
@@ -317,7 +331,7 @@ pub struct SpecGraph {
     pub dag: Vec<[String; 2]>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CpgSubmission {
     pub schema_version: u32,

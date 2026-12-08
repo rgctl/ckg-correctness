@@ -1,7 +1,11 @@
 //! Conservative runtime reachability reference model, manifest checker, and batch scorer.
 use crate::report::{Counters, ItemScore, Scorecard, ToolInfo};
-use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    path::Path,
+};
 
 #[derive(Default)]
 pub struct CandidateGraph {
@@ -84,7 +88,7 @@ impl CandidateGraph {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submission {
     pub schema_version: u32,
@@ -133,7 +137,7 @@ impl Submission {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReachabilityBundle {
     pub schema_version: u32,
@@ -143,13 +147,96 @@ pub struct ReachabilityBundle {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct BuildTarget {
+    pub goos: String,
+    pub goarch: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct Fixture {
     pub tier: String,
+    pub directory: Option<String>,
+    #[serde(default)]
+    pub build_tags: String,
+    pub cross_compile: Option<BuildTarget>,
+    pub cgo: Option<bool>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub selected_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub omitted_files: Vec<String>,
+    #[serde(default)]
+    pub outside_witnesses: Vec<String>,
+    #[serde(default)]
+    pub witnesses: Vec<String>,
     pub sites: Vec<Site>,
     #[serde(default)]
     pub contracts: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    pub conformers: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub receivers: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
     pub forbidden_targets: Vec<ForbiddenSite>,
+}
+
+impl Fixture {
+    pub fn all_bodies(&self) -> Vec<String> {
+        let mut bodies = BTreeSet::new();
+        for site in &self.sites {
+            bodies.insert(site.caller.clone());
+            if let Some(contract) = &site.contract {
+                if let Some(targets) = self.contracts.get(contract) {
+                    bodies.extend(targets.iter().cloned());
+                }
+            }
+            bodies.extend(site.targets.iter().cloned());
+        }
+        for entry in &self.forbidden_targets {
+            bodies.insert(entry.caller.clone());
+            bodies.extend(entry.targets.iter().cloned());
+        }
+        bodies.into_iter().collect()
+    }
+
+    pub fn query_pairs(&self) -> Vec<(String, String)> {
+        let mut pairs = BTreeSet::new();
+        for site in &self.sites {
+            let targets: &[String] = match &site.contract {
+                Some(contract) => self
+                    .contracts
+                    .get(contract)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                None => &site.targets,
+            };
+            for t in targets {
+                pairs.insert((site.caller.clone(), t.clone()));
+            }
+        }
+        for entry in &self.forbidden_targets {
+            for t in &entry.targets {
+                pairs.insert((entry.caller.clone(), t.clone()));
+            }
+        }
+        pairs.into_iter().collect()
+    }
+}
+
+pub fn load_manifest(path: &Path) -> Result<BTreeMap<String, Fixture>, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("reading manifest {}: {e}", path.display()))?;
+    let cases: BTreeMap<String, Fixture> =
+        serde_json::from_str(&raw).map_err(|e| format!("parsing {}: {e}", path.display()))?;
+    for (name, fixture) in &cases {
+        if !matches!(fixture.tier.as_str(), "L1" | "L2" | "L3") {
+            return Err(format!("{name}: invalid tier {:?}", fixture.tier));
+        }
+        if fixture.forbidden_targets.is_empty() {
+            return Err(format!("{name}: missing forbidden_targets negative control"));
+        }
+    }
+    Ok(cases)
 }
 
 #[derive(Debug, Clone, Deserialize)]

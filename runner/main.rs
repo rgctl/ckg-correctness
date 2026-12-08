@@ -1,17 +1,10 @@
-mod cpg;
-#[cfg(test)]
-mod finite_model;
-mod matrix;
-mod reachability;
-mod report;
-mod toml_lite;
-
-use cpg::{evaluate_cpg, validate_cpg_corpora, CpgSubmission};
-use matrix::Registry;
-use reachability::{check, evaluate_bundle, Fixture, ReachabilityBundle, Submission};
-use report::Scorecard;
+use ckg_conformance::{
+    cpg::{evaluate_cpg, validate_cpg_corpora, CpgSubmission},
+    matrix::Registry,
+    reachability::{check, evaluate_bundle, load_manifest, ReachabilityBundle, Submission},
+    report::Scorecard,
+};
 use std::{
-    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -25,22 +18,6 @@ fn usage() -> &'static str {
      ckg-conformance reachability assess [--manifest FILE] CASE SUBMISSION.json FROM TO\n  \
      ckg-conformance reachability eval [--root DIR] [--manifest FILE] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] BUNDLE.json\n  \
      ckg-conformance report --in SCORECARD.json [--format markdown|json] [--out FILE]"
-}
-
-fn load_manifest(path: &Path) -> Result<BTreeMap<String, Fixture>, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|e| format!("reading manifest {}: {e}", path.display()))?;
-    let cases: BTreeMap<String, Fixture> =
-        serde_json::from_str(&raw).map_err(|e| format!("parsing {}: {e}", path.display()))?;
-    for (name, fixture) in &cases {
-        if !matches!(fixture.tier.as_str(), "L1" | "L2" | "L3") {
-            return Err(format!("{name}: invalid tier {:?}", fixture.tier));
-        }
-        if fixture.forbidden_targets.is_empty() {
-            return Err(format!("{name}: missing forbidden_targets negative control"));
-        }
-    }
-    Ok(cases)
 }
 
 fn emit_scorecard(
@@ -327,8 +304,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reachability::Assessment;
-    use report::ToolInfo;
+    use ckg_conformance::{
+        cpg::{SiteLoc, SpecGraph},
+        reachability::Assessment,
+        report::ToolInfo,
+    };
+    use std::collections::BTreeMap;
 
     #[test]
     fn an_unobserved_implementation_is_required_and_incomplete_coverage_stays_unknown() {
@@ -404,7 +385,7 @@ mod tests {
         ] {
             sites.insert(
                 name.into(),
-                cpg::SiteLoc {
+                SiteLoc {
                     file: "cfg_01_if_else_merge.go".into(),
                     line,
                 },
@@ -412,7 +393,7 @@ mod tests {
         }
         submission.specs.insert(
             "CFG-01_IF_ELSE_MERGE".into(),
-            cpg::SpecGraph {
+            SpecGraph {
                 status: "ok".into(),
                 sites,
                 cfg: vec![
