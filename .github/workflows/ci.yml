@@ -1,0 +1,73 @@
+name: Conformance CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    name: Runner, Go toolchains, and adversarial baselines
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Rust runner tests (warnings denied)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --locked
+
+      - name: Validate schemas, contracts, 24-language matrix, and corpora
+        run: cargo run --locked -- validate
+
+      - name: Validate Go reachability & CPG corpora with Go compiler
+        run: python3 toolchains/go/validate.py
+
+      - name: Verify example reachability submission
+        run: |
+          cargo run --locked -- reachability check interface examples/reachability/interface.json
+          cargo run --locked -- reachability assess interface examples/reachability/interface.json Invoke UnusedStore.Save
+
+      - name: Verify adversarial baselines (empty_graph & complete_graph)
+        run: |
+          mkdir -p scorecards
+          python3 adapters/empty_graph/run.py cpg --language go --out scorecards/empty_cpg.json
+          python3 adapters/complete_graph/run.py cpg --language go --out scorecards/complete_cpg.json
+          python3 adapters/empty_graph/run.py reachability --language go --out scorecards/empty_reach.json
+          python3 adapters/complete_graph/run.py reachability --language go --out scorecards/complete_reach.json
+
+          cargo run --locked -- cpg eval --format json --out scorecards/empty_cpg.scorecard.json --assert-baseline empty scorecards/empty_cpg.json
+          cargo run --locked -- cpg eval --format json --out scorecards/complete_cpg.scorecard.json --assert-baseline complete scorecards/complete_cpg.json
+          cargo run --locked -- reachability eval --format json --out scorecards/empty_reach.scorecard.json --assert-baseline empty scorecards/empty_reach.json
+          cargo run --locked -- reachability eval --format json --out scorecards/complete_reach.scorecard.json --assert-baseline complete scorecards/complete_reach.json
+          cargo run --locked -- report --in scorecards/empty_cpg.scorecard.json --format markdown --out scorecards/empty_cpg.scorecard.md
+
+      - name: Byte-compile Python adapters and validators
+        run: |
+          python3 -m py_compile \
+            adapters/empty_graph/run.py \
+            adapters/complete_graph/run.py \
+            adapters/rgctl/run.py \
+            toolchains/go/validate.py
