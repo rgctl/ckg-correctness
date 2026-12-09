@@ -1,5 +1,5 @@
 //! Validate Go reachability and CPG corpora against the installed Go toolchain.
-use ckg_conformance::reachability::{load_manifest, Fixture};
+use ckg_conformance::reachability::{load_manifest, AssertionKind, Fixture};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -57,10 +57,19 @@ struct OracleBody {
 }
 
 #[derive(Deserialize)]
+struct OracleCallSite {
+    id: String,
+    caller: String,
+    file: String,
+}
+
+#[derive(Deserialize)]
 struct OracleOutput {
     files: Vec<String>,
     #[serde(default)]
     bodies: Vec<OracleBody>,
+    #[serde(default)]
+    call_sites: Vec<OracleCallSite>,
     #[serde(default)]
     candidates: Vec<OracleCandidate>,
 }
@@ -218,9 +227,16 @@ fn validate_reachability_case(
         .filter(|b| !omitted.contains(&b.file))
         .map(|b| b.name.clone())
         .collect();
+    let known_call_sites: BTreeSet<(String, String)> = oracle
+        .call_sites
+        .iter()
+        .filter(|cs| !omitted.contains(&cs.file))
+        .map(|cs| (cs.caller.clone(), cs.id.clone()))
+        .collect();
 
     let mut expected_targets = BTreeSet::new();
     let mut required_pairs = BTreeSet::new();
+    let mut required_site_pairs = BTreeSet::new();
     for site in &case.sites {
         let targets: BTreeSet<String> = match (&site.contract, site.targets.is_empty()) {
             (Some(contract), true) => contracts
@@ -237,8 +253,24 @@ fn validate_reachability_case(
         needed.insert(site.caller.clone());
         let missing: BTreeSet<String> = needed.difference(&known).cloned().collect();
         equal(&missing, &BTreeSet::new(), "missing source bodies")?;
-        for t in &targets {
-            required_pairs.insert((site.caller.clone(), t.clone()));
+        if site.kind == AssertionKind::InvocationSite {
+            let cs = site
+                .call_site
+                .as_deref()
+                .ok_or_else(|| format!("missing call_site for {}", site.caller))?;
+            if !known_call_sites.contains(&(site.caller.clone(), cs.to_string())) {
+                return Err(format!(
+                    "missing @call {cs:?} inside caller {:?} (oracle call_sites: {:?})",
+                    site.caller, known_call_sites
+                ));
+            }
+            for t in &targets {
+                required_site_pairs.insert((site.caller.clone(), cs.to_string(), t.clone()));
+            }
+        } else {
+            for t in &targets {
+                required_pairs.insert((site.caller.clone(), t.clone()));
+            }
         }
         expected_targets.extend(targets);
     }
@@ -254,10 +286,48 @@ fn validate_reachability_case(
         needed.insert(entry.caller.clone());
         let missing: BTreeSet<String> = needed.difference(&known).cloned().collect();
         equal(&missing, &BTreeSet::new(), "missing forbidden source bodies")?;
+        if entry.kind == AssertionKind::InvocationSite {
+            let cs = entry
+                .call_site
+                .as_deref()
+                .ok_or_else(|| format!("missing call_site for forbidden {}", entry.caller))?;
+            if !known_call_sites.contains(&(entry.caller.clone(), cs.to_string())) {
+                return Err(format!(
+                    "missing forbidden @call {cs:?} inside caller {:?}",
+                    entry.caller
+                ));
+            }
+            for t in &entry.targets {
+                if required_site_pairs.contains(&(entry.caller.clone(), cs.to_string(), t.clone())) {
+                    return Err(format!(
+                        "contradictory required and forbidden invocation_site: {}@{cs} -> {t}",
+                        entry.caller
+                    ));
+                }
+            }
+        } else {
+            for t in &entry.targets {
+                if required_pairs.contains(&(entry.caller.clone(), t.clone())) {
+                    return Err(format!(
+                        "contradictory required and forbidden pair: {} -> {t}",
+                        entry.caller
+                    ));
+                }
+            }
+        }
+    }
+    for entry in &case.excluded_targets {
+        if entry.targets.is_empty() {
+            return Err(format!("empty excluded_targets for {}", entry.caller));
+        }
+        let mut needed: BTreeSet<String> = entry.targets.iter().cloned().collect();
+        needed.insert(entry.caller.clone());
+        let missing: BTreeSet<String> = needed.difference(&known).cloned().collect();
+        equal(&missing, &BTreeSet::new(), "missing excluded source bodies")?;
         for t in &entry.targets {
             if required_pairs.contains(&(entry.caller.clone(), t.clone())) {
                 return Err(format!(
-                    "contradictory required and forbidden pair: {} -> {t}",
+                    "contradictory required and excluded pair: {} -> {t}",
                     entry.caller
                 ));
             }

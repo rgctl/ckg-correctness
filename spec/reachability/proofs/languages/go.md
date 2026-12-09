@@ -82,7 +82,7 @@ that declaration. [Go type checker selections](https://pkg.go.dev/go/types#Selec
 | GO-C | S1,T2 | Include every admitted build, with its versions, dependencies, filename constraints, tags, cgo mode, and package identity.  |
 | GO-P | S5 | Preserve interpreted candidates and coverage through commit, snapshots, caches, incremental edits, merge, and concurrency/spill modes.  |
 
-The [Go corpus](../../../../corpora/reachability/go/expectations.json) pins finite examples.
+The [Go corpus](../../../../corpora/reachability/go/expectations.json) pins finite examples, mapped per obligation in the [Go obligation-to-case inventory](../../go-obligation-inventory.md).
 The [oracle](../../../../toolchains/go/oracle/main.go) uses Go's method sets and
 source positions. A positive native observation witnesses execution in one build.
 An unobserved conformer can still be required by the static contract. The

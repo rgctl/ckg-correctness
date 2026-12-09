@@ -35,8 +35,18 @@ type Body struct {
 	Name        string `json:"name"`
 	File        string `json:"file"`
 	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Line        int    `json:"line"`
 	Initializer bool   `json:"initializer,omitempty"`
 	Literal     bool   `json:"literal,omitempty"`
+}
+
+type CallSite struct {
+	ID     string `json:"id"`
+	Caller string `json:"caller"`
+	File   string `json:"file"`
+	Start  int    `json:"start"`
+	Line   int    `json:"line"`
 }
 
 type Declaration struct {
@@ -47,6 +57,7 @@ type Declaration struct {
 type Result struct {
 	Declarations map[string]Declaration `json:"declarations"`
 	Bodies       []Body                 `json:"bodies"`
+	CallSites    []CallSite             `json:"call_sites,omitempty"`
 	Toolchain    string                 `json:"toolchain"`
 	Files        []string               `json:"files"`
 	Candidates   []Candidate            `json:"candidates"`
@@ -131,6 +142,9 @@ type loader struct {
 }
 
 func (l *loader) Import(path string) (*types.Package, error) {
+	if path == "C" {
+		return types.NewPackage("C", "C"), nil
+	}
 	if path != l.modulePath && !strings.HasPrefix(path, l.modulePath+"/") {
 		return l.fallback.Import(path)
 	}
@@ -144,13 +158,15 @@ func (l *loader) Import(path string) (*types.Package, error) {
 		return nil, err
 	}
 	var syntax []*ast.File
-	for _, name := range pkg.GoFiles {
+	admittedFiles := append(append([]string{}, pkg.GoFiles...), pkg.CgoFiles...)
+	sort.Strings(admittedFiles)
+	for _, name := range admittedFiles {
 		file := filepath.ToSlash(filepath.Join(rel, name))
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}
-		tree, err := parser.ParseFile(l.fset, file, data, 0)
+		tree, err := parser.ParseFile(l.fset, file, data, parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
@@ -173,7 +189,14 @@ func (l *loader) Import(path string) (*types.Package, error) {
 		}
 	}
 	initIndex := 0
+	blankIndex := 0
 	for _, file := range syntax {
+		fileAnnotations, err := l.extractCallAnnotations(file)
+		if err != nil {
+			return nil, err
+		}
+		matchedLines := make(map[int]bool)
+		seenCallerSites := make(map[string]bool)
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
@@ -187,8 +210,13 @@ func (l *loader) Import(path string) (*types.Package, error) {
 					initIndex++
 					name = fmt.Sprintf("%s#%d", name, initIndex)
 				}
-				l.record(name, d.Pos(), false, false)
-				l.literals(name, d.Body)
+				l.record(name, d.Pos(), d.End(), false, false)
+				if err := l.recordCallSites(name, d.Body, fileAnnotations, matchedLines, seenCallerSites); err != nil {
+					return nil, err
+				}
+				if err := l.literals(name, d.Body, fileAnnotations, matchedLines, seenCallerSites); err != nil {
+					return nil, err
+				}
 			case *ast.GenDecl:
 				if d.Tok == token.TYPE {
 					for _, spec := range d.Specs {
@@ -207,7 +235,6 @@ func (l *loader) Import(path string) (*types.Package, error) {
 				if d.Tok != token.VAR {
 					continue
 				}
-				blankIndex := 0
 				for _, spec := range d.Specs {
 					v := spec.(*ast.ValueSpec)
 					for i, expr := range v.Values {
@@ -218,11 +245,22 @@ func (l *loader) Import(path string) (*types.Package, error) {
 						}
 						name := prefix(l.modulePath, typed) + rawName
 						if hasInitCall(expr) {
-							l.record(name, v.Names[i].Pos(), false, true)
+							l.record(name, v.Names[i].Pos(), v.End(), false, true)
+							if err := l.recordCallSites(name, expr, fileAnnotations, matchedLines, seenCallerSites); err != nil {
+								return nil, err
+							}
 						}
-						l.literals(name, expr)
+						if err := l.literals(name, expr, fileAnnotations, matchedLines, seenCallerSites); err != nil {
+							return nil, err
+						}
 					}
 				}
+			}
+		}
+		for line, id := range fileAnnotations {
+			if !matchedLines[line] {
+				fileName := l.fset.PositionFor(file.Pos(), false).Filename
+				return nil, fmt.Errorf("%s:%d: @call %q did not match any call expression inside a body", fileName, line, id)
 			}
 		}
 	}
@@ -234,9 +272,87 @@ func (l *loader) declare(name string, where token.Pos) {
 	l.result.Declarations[name] = Declaration{pos.Filename, pos.Offset}
 }
 
-func (l *loader) record(name string, where token.Pos, literal, initializer bool) {
+func (l *loader) record(name string, where, end token.Pos, literal, initializer bool) {
 	pos := l.fset.PositionFor(where, false)
-	l.result.Bodies = append(l.result.Bodies, Body{Name: name, File: pos.Filename, Start: pos.Offset, Literal: literal, Initializer: initializer})
+	endPos := l.fset.PositionFor(end, false)
+	l.result.Bodies = append(l.result.Bodies, Body{
+		Name:        name,
+		File:        pos.Filename,
+		Start:       pos.Offset,
+		End:         endPos.Offset,
+		Line:        pos.Line,
+		Literal:     literal,
+		Initializer: initializer,
+	})
+}
+
+func (l *loader) extractCallAnnotations(file *ast.File) (map[int]string, error) {
+	annotations := make(map[int]string)
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			text := strings.TrimSpace(comment.Text)
+			if strings.HasPrefix(text, "//") {
+				text = strings.TrimSpace(strings.TrimPrefix(text, "//"))
+			} else if strings.HasPrefix(text, "/*") && strings.HasSuffix(text, "*/") {
+				text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "/*"), "*/"))
+			} else {
+				continue
+			}
+			if !strings.HasPrefix(text, "@call ") {
+				continue
+			}
+			id := strings.TrimSpace(strings.TrimPrefix(text, "@call "))
+			if id == "" || strings.ContainsAny(id, " \t\r\n") {
+				pos := l.fset.PositionFor(comment.Pos(), false)
+				return nil, fmt.Errorf("%s:%d: invalid @call directive %q", pos.Filename, pos.Line, comment.Text)
+			}
+			pos := l.fset.PositionFor(comment.Pos(), false)
+			if prev, exists := annotations[pos.Line]; exists {
+				return nil, fmt.Errorf("%s:%d: duplicate @call annotation (%q and %q)", pos.Filename, pos.Line, prev, id)
+			}
+			annotations[pos.Line] = id
+		}
+	}
+	return annotations, nil
+}
+
+func (l *loader) recordCallSites(caller string, root ast.Node, annotations map[int]string, matchedLines map[int]bool, seenCallerSites map[string]bool) error {
+	if len(annotations) == 0 {
+		return nil
+	}
+	var walkErr error
+	ast.Inspect(root, func(n ast.Node) bool {
+		if walkErr != nil || n == nil {
+			return false
+		}
+		if n != root {
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			pos := l.fset.PositionFor(call.Pos(), false)
+			if id, ok := annotations[pos.Line]; ok && !matchedLines[pos.Line] {
+				key := caller + "\x00" + id
+				if seenCallerSites[key] {
+					walkErr = fmt.Errorf("%s:%d: duplicate @call %q in caller %q", pos.Filename, pos.Line, id, caller)
+					return false
+				}
+				seenCallerSites[key] = true
+				matchedLines[pos.Line] = true
+				l.result.CallSites = append(l.result.CallSites, CallSite{
+					ID:     id,
+					Caller: caller,
+					File:   pos.Filename,
+					Start:  pos.Offset,
+					Line:   pos.Line,
+				})
+				return false
+			}
+		}
+		return true
+	})
+	return walkErr
 }
 
 func hasInitCall(node ast.Node) bool {
@@ -257,15 +373,25 @@ func hasInitCall(node ast.Node) bool {
 	return found
 }
 
-func (l *loader) literals(owner string, node ast.Node) {
+func (l *loader) literals(owner string, node ast.Node, annotations map[int]string, matchedLines map[int]bool, seenCallerSites map[string]bool) error {
 	ordinal := 0
+	var walkErr error
 	ast.Inspect(node, func(n ast.Node) bool {
+		if walkErr != nil {
+			return false
+		}
 		if lit, ok := n.(*ast.FuncLit); ok {
 			ordinal++
-			l.record(fmt.Sprintf("%s.func%d", owner, ordinal), lit.Pos(), true, false)
+			litName := fmt.Sprintf("%s.func%d", owner, ordinal)
+			l.record(litName, lit.Pos(), lit.End(), true, false)
+			if err := l.recordCallSites(litName, lit.Body, annotations, matchedLines, seenCallerSites); err != nil {
+				walkErr = err
+				return false
+			}
 		}
 		return true
 	})
+	return walkErr
 }
 
 func check(dir, buildTags string) (Result, error) {
@@ -357,6 +483,16 @@ func check(dir, buildTags string) (Result, error) {
 		}
 	}
 	sort.Strings(l.result.Files)
+	sort.Slice(l.result.CallSites, func(i, j int) bool {
+		a, b := l.result.CallSites[i], l.result.CallSites[j]
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		if a.Start != b.Start {
+			return a.Start < b.Start
+		}
+		return a.ID < b.ID
+	})
 	sort.Slice(l.result.Candidates, func(i, j int) bool {
 		a, b := l.result.Candidates[i], l.result.Candidates[j]
 		if a.Contract != b.Contract {

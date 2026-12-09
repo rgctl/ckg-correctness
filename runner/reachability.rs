@@ -88,20 +88,82 @@ impl CandidateGraph {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairVerdict {
+    Candidate,
+    Excluded,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairAssessment {
+    pub from: String,
+    pub to: String,
+    pub assessment: PairVerdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InvocationSiteCandidates {
+    pub caller: String,
+    pub call_site: String,
+    pub targets: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnresolvedEntity {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Submission {
     pub schema_version: u32,
     pub case: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     pub bodies: Vec<String>,
     pub candidate_steps: Vec<[String; 2]>,
     pub complete_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pair_assessments: Vec<PairAssessment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invocation_sites: Vec<InvocationSiteCandidates>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_entities: Vec<UnresolvedEntity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter_errors: Vec<String>,
 }
 
 impl Submission {
+    pub fn effective_status(&self) -> &str {
+        if !self.adapter_errors.is_empty() {
+            return "adapter_error";
+        }
+        self.status.as_deref().unwrap_or("ok")
+    }
+
     pub fn checked_graph(&self, case: &str) -> Result<CandidateGraph, String> {
         if self.schema_version != 1 || self.case != case {
             return Err("schema version or case does not match the requested boundary".into());
+        }
+        if let Some(status) = &self.status {
+            if !matches!(
+                status.as_str(),
+                "ok" | "adapter_error" | "parse_error" | "unsupported"
+            ) {
+                return Err(format!("invalid submission status {status:?}"));
+            }
         }
         let mut graph = CandidateGraph::default();
         for body in &self.bodies {
@@ -125,15 +187,111 @@ impl Submission {
                 return Err(format!("duplicate step {from} -> {to}"));
             }
         }
+        let mut seen_pairs = BTreeSet::new();
+        for entry in &self.pair_assessments {
+            if entry.from.is_empty() || entry.to.is_empty() {
+                return Err("pair_assessments endpoints must be non-empty".into());
+            }
+            if !seen_pairs.insert((entry.from.as_str(), entry.to.as_str())) {
+                return Err(format!(
+                    "duplicate pair_assessment for {} -> {}",
+                    entry.from, entry.to
+                ));
+            }
+            let reachable = graph.reachable(&entry.from).contains(&entry.to);
+            match entry.assessment {
+                PairVerdict::Candidate => {
+                    if !graph.nodes.contains(&entry.from) || !graph.nodes.contains(&entry.to) {
+                        return Err(format!(
+                            "candidate pair_assessment references undeclared body: {} -> {}",
+                            entry.from, entry.to
+                        ));
+                    }
+                    if !reachable {
+                        return Err(format!(
+                            "candidate pair_assessment has no path in candidate_steps: {} -> {}",
+                            entry.from, entry.to
+                        ));
+                    }
+                }
+                PairVerdict::Excluded => {
+                    if !graph.nodes.contains(&entry.from) || !graph.nodes.contains(&entry.to) {
+                        return Err(format!(
+                            "excluded pair_assessment references undeclared body: {} -> {}",
+                            entry.from, entry.to
+                        ));
+                    }
+                    if reachable {
+                        return Err(format!(
+                            "contradictory excluded pair_assessment for reachable pair {} -> {}",
+                            entry.from, entry.to
+                        ));
+                    }
+                }
+                PairVerdict::Unknown => {
+                    if reachable {
+                        return Err(format!(
+                            "contradictory unknown pair_assessment for reachable pair {} -> {}",
+                            entry.from, entry.to
+                        ));
+                    }
+                }
+            }
+        }
+        let mut seen_sites = BTreeSet::new();
+        for site in &self.invocation_sites {
+            if site.caller.is_empty() || site.call_site.is_empty() {
+                return Err("invocation_sites caller and call_site must be non-empty".into());
+            }
+            if !graph.nodes.contains(&site.caller) {
+                return Err(format!(
+                    "invocation_sites references undeclared caller {:?}",
+                    site.caller
+                ));
+            }
+            if !seen_sites.insert((site.caller.as_str(), site.call_site.as_str())) {
+                return Err(format!(
+                    "duplicate invocation_site ({}, {})",
+                    site.caller, site.call_site
+                ));
+            }
+            let mut seen_targets = BTreeSet::new();
+            for target in &site.targets {
+                if !graph.nodes.contains(target) || !seen_targets.insert(target.as_str()) {
+                    return Err(format!(
+                        "invalid or duplicate invocation_site target {target:?} for {}@{}",
+                        site.caller, site.call_site
+                    ));
+                }
+            }
+        }
         Ok(graph)
     }
 
     pub fn assess(&self, graph: &CandidateGraph, from: &str, to: &str) -> Assessment {
+        if let Some(entry) = self
+            .pair_assessments
+            .iter()
+            .find(|p| p.from == from && p.to == to)
+        {
+            return match entry.assessment {
+                PairVerdict::Candidate => Assessment::Candidate,
+                PairVerdict::Excluded => Assessment::ExcludedUnderPremises,
+                PairVerdict::Unknown => Assessment::Unknown,
+            };
+        }
         graph.assess(
             from,
             to,
             self.complete_roots.iter().any(|name| name == from),
         )
+    }
+
+    pub fn invocation_site_has_target(&self, caller: &str, call_site: &str, target: &str) -> bool {
+        self.invocation_sites
+            .iter()
+            .find(|s| s.caller == caller && s.call_site == call_site)
+            .is_some_and(|s| s.targets.iter().any(|t| t == target))
     }
 }
 
@@ -150,6 +308,14 @@ pub struct ReachabilityBundle {
 pub struct BuildTarget {
     pub goos: String,
     pub goarch: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssertionKind {
+    #[default]
+    Path,
+    InvocationSite,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -178,6 +344,8 @@ pub struct Fixture {
     pub receivers: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub forbidden_targets: Vec<ForbiddenSite>,
+    #[serde(default)]
+    pub excluded_targets: Vec<ForbiddenSite>,
 }
 
 impl Fixture {
@@ -192,7 +360,11 @@ impl Fixture {
             }
             bodies.extend(site.targets.iter().cloned());
         }
-        for entry in &self.forbidden_targets {
+        for entry in self
+            .forbidden_targets
+            .iter()
+            .chain(self.excluded_targets.iter())
+        {
             bodies.insert(entry.caller.clone());
             bodies.extend(entry.targets.iter().cloned());
         }
@@ -202,6 +374,9 @@ impl Fixture {
     pub fn query_pairs(&self) -> Vec<(String, String)> {
         let mut pairs = BTreeSet::new();
         for site in &self.sites {
+            if site.kind != AssertionKind::Path {
+                continue;
+            }
             let targets: &[String] = match &site.contract {
                 Some(contract) => self
                     .contracts
@@ -214,12 +389,38 @@ impl Fixture {
                 pairs.insert((site.caller.clone(), t.clone()));
             }
         }
-        for entry in &self.forbidden_targets {
+        for entry in self
+            .forbidden_targets
+            .iter()
+            .chain(self.excluded_targets.iter())
+        {
+            if entry.kind != AssertionKind::Path {
+                continue;
+            }
             for t in &entry.targets {
                 pairs.insert((entry.caller.clone(), t.clone()));
             }
         }
         pairs.into_iter().collect()
+    }
+
+    pub fn all_call_sites(&self) -> Vec<(String, String)> {
+        let mut sites = BTreeSet::new();
+        for site in &self.sites {
+            if site.kind == AssertionKind::InvocationSite {
+                if let Some(cs) = &site.call_site {
+                    sites.insert((site.caller.clone(), cs.clone()));
+                }
+            }
+        }
+        for entry in &self.forbidden_targets {
+            if entry.kind == AssertionKind::InvocationSite {
+                if let Some(cs) = &entry.call_site {
+                    sites.insert((entry.caller.clone(), cs.clone()));
+                }
+            }
+        }
+        sites.into_iter().collect()
     }
 }
 
@@ -235,13 +436,54 @@ pub fn load_manifest(path: &Path) -> Result<BTreeMap<String, Fixture>, String> {
         if fixture.forbidden_targets.is_empty() {
             return Err(format!("{name}: missing forbidden_targets negative control"));
         }
+        for site in &fixture.sites {
+            validate_assertion_kind(name, &site.caller, site.kind, site.call_site.as_deref())?;
+        }
+        for entry in &fixture.forbidden_targets {
+            validate_assertion_kind(name, &entry.caller, entry.kind, entry.call_site.as_deref())?;
+        }
+        for entry in &fixture.excluded_targets {
+            if entry.kind != AssertionKind::Path || entry.call_site.is_some() {
+                return Err(format!(
+                    "{name}: excluded_targets for {} must use path assertions without call_site",
+                    entry.caller
+                ));
+            }
+            if entry.targets.is_empty() {
+                return Err(format!(
+                    "{name}: excluded_targets for {} cannot be empty",
+                    entry.caller
+                ));
+            }
+        }
     }
     Ok(cases)
+}
+
+fn validate_assertion_kind(
+    case_name: &str,
+    caller: &str,
+    kind: AssertionKind,
+    call_site: Option<&str>,
+) -> Result<(), String> {
+    match (kind, call_site) {
+        (AssertionKind::InvocationSite, Some(cs)) if !cs.trim().is_empty() => Ok(()),
+        (AssertionKind::InvocationSite, _) => Err(format!(
+            "{case_name}: invocation_site assertion for {caller} requires non-empty call_site"
+        )),
+        (AssertionKind::Path, None) => Ok(()),
+        (AssertionKind::Path, Some(cs)) => Err(format!(
+            "{case_name}: path assertion for {caller} cannot specify call_site {cs:?} (set kind: \"invocation_site\")"
+        )),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Site {
     pub caller: String,
+    #[serde(default)]
+    pub kind: AssertionKind,
+    pub call_site: Option<String>,
     pub contract: Option<String>,
     #[serde(default)]
     pub targets: Vec<String>,
@@ -250,6 +492,9 @@ pub struct Site {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ForbiddenSite {
     pub caller: String,
+    #[serde(default)]
+    pub kind: AssertionKind,
+    pub call_site: Option<String>,
     pub targets: Vec<String>,
 }
 
@@ -269,6 +514,20 @@ pub fn evaluate_case(
         ..Default::default()
     };
     let mut failures = Vec::new();
+    let unresolved_labels: BTreeSet<&str> = submission
+        .unresolved_entities
+        .iter()
+        .map(|u| u.label.as_str())
+        .collect();
+    for u in &submission.unresolved_entities {
+        let loc = match (&u.file, u.line, u.start) {
+            (Some(f), Some(l), Some(s)) => format!(" @ {f}:{l} (byte {s})"),
+            (Some(f), None, Some(s)) => format!(" @ {f} (byte {s})"),
+            (Some(f), Some(l), None) => format!(" @ {f}:{l}"),
+            _ => String::new(),
+        };
+        failures.push(format!("UNRESOLVED_ENTITY: {}{loc}: {}", u.label, u.reason));
+    }
 
     for site in &fixture.sites {
         let targets = match &site.contract {
@@ -283,27 +542,90 @@ pub fn evaluate_case(
             return Err(format!("no expected targets for {}", site.caller));
         }
         for target in targets {
-            let answer = submission.assess(graph, &site.caller, target);
-            if answer == Assessment::Candidate {
-                counters.tp += 1;
-            } else {
-                counters.fn_count += 1;
-                failures.push(format!("FN: {} -> {target}: {answer:?}", site.caller));
+            let involves_unresolved = unresolved_labels.contains(site.caller.as_str())
+                || unresolved_labels.contains(target.as_str());
+            match site.kind {
+                AssertionKind::Path => {
+                    let answer = submission.assess(graph, &site.caller, target);
+                    if answer == Assessment::Candidate {
+                        counters.tp += 1;
+                    } else {
+                        counters.fn_count += 1;
+                        if involves_unresolved {
+                            failures.push(format!(
+                                "FN (unresolved entity): {} -> {target}: {answer:?}",
+                                site.caller
+                            ));
+                        } else {
+                            failures.push(format!("FN: {} -> {target}: {answer:?}", site.caller));
+                        }
+                    }
+                }
+                AssertionKind::InvocationSite => {
+                    let cs = site.call_site.as_deref().unwrap_or("");
+                    if submission.invocation_site_has_target(&site.caller, cs, target) {
+                        counters.tp += 1;
+                    } else {
+                        counters.fn_count += 1;
+                        if involves_unresolved {
+                            failures.push(format!(
+                                "FN (invocation_site, unresolved entity): {}@{cs} -> {target}",
+                                site.caller
+                            ));
+                        } else {
+                            failures.push(format!(
+                                "FN (invocation_site): {}@{cs} -> {target}",
+                                site.caller
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
 
     for entry in &fixture.forbidden_targets {
         for target in &entry.targets {
+            match entry.kind {
+                AssertionKind::Path => {
+                    let answer = submission.assess(graph, &entry.caller, target);
+                    if answer == Assessment::Candidate {
+                        counters.fp_forbidden += 1;
+                        failures.push(format!(
+                            "FP_forbidden: {} -> {target}: Candidate",
+                            entry.caller
+                        ));
+                    } else {
+                        counters.tn += 1;
+                    }
+                }
+                AssertionKind::InvocationSite => {
+                    let cs = entry.call_site.as_deref().unwrap_or("");
+                    if submission.invocation_site_has_target(&entry.caller, cs, target) {
+                        counters.fp_forbidden += 1;
+                        failures.push(format!(
+                            "FP_forbidden (invocation_site): {}@{cs} -> {target}: Candidate",
+                            entry.caller
+                        ));
+                    } else {
+                        counters.tn += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    for entry in &fixture.excluded_targets {
+        for target in &entry.targets {
             let answer = submission.assess(graph, &entry.caller, target);
-            if answer == Assessment::Candidate {
-                counters.fp_forbidden += 1;
+            if answer == Assessment::ExcludedUnderPremises {
+                counters.exclusion_met += 1;
+            } else {
+                counters.exclusion_missed += 1;
                 failures.push(format!(
-                    "FP_forbidden: {} -> {target}: Candidate",
+                    "EXCLUSION_MISS: {} -> {target}: {answer:?} (expected ExcludedUnderPremises)",
                     entry.caller
                 ));
-            } else {
-                counters.tn += 1;
             }
         }
     }
@@ -317,16 +639,45 @@ pub fn check(
     graph: &CandidateGraph,
 ) -> Result<(usize, usize, usize), String> {
     let eval = evaluate_case(fixture, submission, graph)?;
-    if eval.counters.fn_count == 0 {
+    if eval.counters.fn_count == 0 && eval.counters.exclusion_missed == 0 {
         Ok((eval.counters.tp, eval.counters.tn, eval.counters.fp_forbidden))
     } else {
-        let recall_failures: Vec<_> = eval
+        let required_failures: Vec<_> = eval
             .failures
             .into_iter()
-            .filter(|f| f.starts_with("FN:"))
+            .filter(|f| {
+                f.starts_with("FN")
+                    || f.starts_with("EXCLUSION_MISS:")
+                    || f.starts_with("UNRESOLVED_ENTITY:")
+            })
             .collect();
-        Err(recall_failures.join("\n"))
+        Err(required_failures.join("\n"))
     }
+}
+
+fn unanalyzed_counters(fixture: &Fixture) -> Counters {
+    let mut c = Counters {
+        applicable_total: 1,
+        ..Default::default()
+    };
+    for site in &fixture.sites {
+        let count = match &site.contract {
+            Some(contract) => fixture
+                .contracts
+                .get(contract)
+                .map(Vec::len)
+                .unwrap_or(0),
+            None => site.targets.len(),
+        };
+        c.fn_count += count;
+    }
+    for entry in &fixture.forbidden_targets {
+        c.tn += entry.targets.len();
+    }
+    for entry in &fixture.excluded_targets {
+        c.exclusion_missed += entry.targets.len();
+    }
+    c
 }
 
 pub fn evaluate_bundle(
@@ -347,36 +698,32 @@ pub fn evaluate_bundle(
 
     for (name, fixture) in cases {
         let (status, counters, failures) = match bundle.cases.get(name) {
-            Some(submission) => {
+            Some(submission) if submission.effective_status() == "ok" => {
                 let graph = submission.checked_graph(name)?;
                 let eval = evaluate_case(fixture, submission, &graph)?;
                 ("ok".to_string(), eval.counters, eval.failures)
             }
-            None => {
-                let mut c = Counters {
-                    applicable_total: 1,
-                    ..Default::default()
-                };
-                for site in &fixture.sites {
-                    let count = match &site.contract {
-                        Some(contract) => fixture
-                            .contracts
-                            .get(contract)
-                            .map(Vec::len)
-                            .unwrap_or(0),
-                        None => site.targets.len(),
-                    };
-                    c.fn_count += count;
+            Some(submission) => {
+                let status = submission.effective_status().to_string();
+                let mut failures = Vec::new();
+                if status == "adapter_error" {
+                    if submission.adapter_errors.is_empty() {
+                        failures.push("ADAPTER_ERROR: case reported status adapter_error".into());
+                    } else {
+                        for err in &submission.adapter_errors {
+                            failures.push(format!("ADAPTER_ERROR: {err}"));
+                        }
+                    }
+                } else {
+                    failures.push(format!("case status is {status:?}"));
                 }
-                for entry in &fixture.forbidden_targets {
-                    c.tn += entry.targets.len();
-                }
-                (
-                    "missing".to_string(),
-                    c,
-                    vec!["case missing from submission bundle".to_string()],
-                )
+                (status, unanalyzed_counters(fixture), failures)
             }
+            None => (
+                "missing".to_string(),
+                unanalyzed_counters(fixture),
+                vec!["case missing from submission bundle".to_string()],
+            ),
         };
         overall.merge(&counters);
         tier_counters
@@ -410,71 +757,323 @@ pub fn evaluate_bundle(
     })
 }
 
-#[test]
-fn candidate_paths_compose_and_allow_false_positives() {
-    let mut graph = CandidateGraph::default();
-    graph.add_edge("X", "Interface.Run");
-    graph.add_edge("Interface.Run", "Y");
-    graph.add_edge("Interface.Run", "Z");
-    assert_eq!(graph.assess("X", "Y", true), Assessment::Candidate);
-    // A concrete execution may choose only Y. Z must still be permitted.
-    assert_eq!(graph.assess("X", "Z", true), Assessment::Candidate);
-    assert_eq!(graph.assess("X", "X", true), Assessment::Candidate);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn absent_endpoints_and_unmet_premises_are_unknown() {
-    let mut graph = CandidateGraph::default();
-    graph.nodes.extend(["X".into(), "Y".into()]);
-    assert_eq!(graph.assess("X", "Y", false), Assessment::Unknown);
-    assert_eq!(graph.assess("X", "absent", true), Assessment::Unknown);
-    assert_eq!(graph.assess("absent", "Y", true), Assessment::Unknown);
-    assert_eq!(
-        graph.assess("X", "Y", true),
-        Assessment::ExcludedUnderPremises
-    );
-}
+    fn empty_submission(case: &str, bodies: Vec<&str>) -> Submission {
+        Submission {
+            schema_version: 1,
+            case: case.into(),
+            status: None,
+            bodies: bodies.into_iter().map(str::to_owned).collect(),
+            candidate_steps: Vec::new(),
+            complete_roots: Vec::new(),
+            pair_assessments: Vec::new(),
+            invocation_sites: Vec::new(),
+            unresolved_entities: Vec::new(),
+            adapter_errors: Vec::new(),
+        }
+    }
 
-#[test]
-fn boundary_restricts_activation_steps_before_composition() {
-    let calls = [
-        ("X", "dependency"),
-        ("dependency", "Y"),
-        ("X", "ReturnedTarget"),
-    ];
-    for include_dependency in [false, true] {
+    #[test]
+    fn candidate_paths_compose_and_allow_false_positives() {
         let mut graph = CandidateGraph::default();
-        graph
-            .nodes
-            .extend(["X".into(), "Y".into(), "ReturnedTarget".into()]);
-        if include_dependency {
-            graph.nodes.insert("dependency".into());
-        }
-        for (from, to) in calls {
-            if graph.nodes.contains(from) && graph.nodes.contains(to) {
-                graph.add_edge(from, to);
-            }
-        }
-        let expected = if include_dependency {
-            Assessment::Candidate
-        } else {
-            Assessment::ExcludedUnderPremises
-        };
-        assert_eq!(graph.assess("X", "Y", true), expected);
+        graph.add_edge("X", "Interface.Run");
+        graph.add_edge("Interface.Run", "Y");
+        graph.add_edge("Interface.Run", "Z");
+        assert_eq!(graph.assess("X", "Y", true), Assessment::Candidate);
+        // A concrete execution may choose only Y. Z must still be permitted.
+        assert_eq!(graph.assess("X", "Z", true), Assessment::Candidate);
+        assert_eq!(graph.assess("X", "X", true), Assessment::Candidate);
+    }
+
+    #[test]
+    fn absent_endpoints_and_unmet_premises_are_unknown() {
+        let mut graph = CandidateGraph::default();
+        graph.nodes.extend(["X".into(), "Y".into()]);
+        assert_eq!(graph.assess("X", "Y", false), Assessment::Unknown);
+        assert_eq!(graph.assess("X", "absent", true), Assessment::Unknown);
+        assert_eq!(graph.assess("absent", "Y", true), Assessment::Unknown);
         assert_eq!(
-            graph.assess("X", "ReturnedTarget", true),
-            Assessment::Candidate
+            graph.assess("X", "Y", true),
+            Assessment::ExcludedUnderPremises
         );
     }
-}
 
-#[test]
-fn deleting_a_required_step_violates_path_preservation() {
-    let mut graph = CandidateGraph::default();
-    graph.add_edge("X", "contract");
-    graph.add_edge("contract", "Y");
-    assert!(graph.reachable("X").contains("Y"));
-    assert!(graph.remove_edge("contract", "Y"));
-    assert!(!graph.reachable("X").contains("Y"));
-    assert_eq!(graph.assess("X", "Y", false), Assessment::Unknown);
+    #[test]
+    fn boundary_restricts_activation_steps_before_composition() {
+        let calls = [
+            ("X", "dependency"),
+            ("dependency", "Y"),
+            ("X", "ReturnedTarget"),
+        ];
+        for include_dependency in [false, true] {
+            let mut graph = CandidateGraph::default();
+            graph
+                .nodes
+                .extend(["X".into(), "Y".into(), "ReturnedTarget".into()]);
+            if include_dependency {
+                graph.nodes.insert("dependency".into());
+            }
+            for (from, to) in calls {
+                if graph.nodes.contains(from) && graph.nodes.contains(to) {
+                    graph.add_edge(from, to);
+                }
+            }
+            let expected = if include_dependency {
+                Assessment::Candidate
+            } else {
+                Assessment::ExcludedUnderPremises
+            };
+            assert_eq!(graph.assess("X", "Y", true), expected);
+            assert_eq!(
+                graph.assess("X", "ReturnedTarget", true),
+                Assessment::Candidate
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_a_required_step_violates_path_preservation() {
+        let mut graph = CandidateGraph::default();
+        graph.add_edge("X", "contract");
+        graph.add_edge("contract", "Y");
+        assert!(graph.reachable("X").contains("Y"));
+        assert!(graph.remove_edge("contract", "Y"));
+        assert!(!graph.reachable("X").contains("Y"));
+        assert_eq!(graph.assess("X", "Y", false), Assessment::Unknown);
+    }
+
+    #[test]
+    fn single_root_preserves_mixed_candidate_excluded_and_unknown_verdicts() {
+        let mut sub = empty_submission("mixed", vec!["Root", "Reachable", "Closed", "OpenTarget"]);
+        sub.candidate_steps.push(["Root".into(), "Reachable".into()]);
+        sub.pair_assessments = vec![
+            PairAssessment {
+                from: "Root".into(),
+                to: "Reachable".into(),
+                assessment: PairVerdict::Candidate,
+            },
+            PairAssessment {
+                from: "Root".into(),
+                to: "Closed".into(),
+                assessment: PairVerdict::Excluded,
+            },
+            PairAssessment {
+                from: "Root".into(),
+                to: "OpenTarget".into(),
+                assessment: PairVerdict::Unknown,
+            },
+        ];
+        let graph = sub.checked_graph("mixed").unwrap();
+        assert_eq!(sub.assess(&graph, "Root", "Reachable"), Assessment::Candidate);
+        assert_eq!(
+            sub.assess(&graph, "Root", "Closed"),
+            Assessment::ExcludedUnderPremises
+        );
+        // Critical invariant: Root -> Closed being Excluded MUST NOT turn Root -> OpenTarget into Excluded.
+        assert_eq!(sub.assess(&graph, "Root", "OpenTarget"), Assessment::Unknown);
+    }
+
+    #[test]
+    fn explicit_exclusion_expectations_distinguish_excluded_from_unknown_and_candidate() {
+        let fixture = Fixture {
+            tier: "L2".into(),
+            directory: None,
+            build_tags: String::new(),
+            cross_compile: None,
+            cgo: None,
+            args: Vec::new(),
+            selected_files: None,
+            omitted_files: Vec::new(),
+            outside_witnesses: Vec::new(),
+            witnesses: vec!["Leaf".into()],
+            sites: vec![Site {
+                caller: "Root".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                contract: None,
+                targets: vec!["Leaf".into()],
+            }],
+            contracts: BTreeMap::new(),
+            conformers: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            forbidden_targets: vec![ForbiddenSite {
+                caller: "Root".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                targets: vec!["Other".into()],
+            }],
+            excluded_targets: vec![ForbiddenSite {
+                caller: "Root".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                targets: vec!["Other".into()],
+            }],
+        };
+
+        // Unknown passes forbidden_targets (Sanity), but misses explicit excluded_targets.
+        let mut unknown_sub = empty_submission("ex", vec!["Root", "Leaf", "Other"]);
+        unknown_sub
+            .candidate_steps
+            .push(["Root".into(), "Leaf".into()]);
+        unknown_sub.pair_assessments.push(PairAssessment {
+            from: "Root".into(),
+            to: "Other".into(),
+            assessment: PairVerdict::Unknown,
+        });
+        let g = unknown_sub.checked_graph("ex").unwrap();
+        let ev = evaluate_case(&fixture, &unknown_sub, &g).unwrap();
+        assert_eq!(ev.counters.tp, 1);
+        assert_eq!(ev.counters.tn, 1);
+        assert_eq!(ev.counters.exclusion_met, 0);
+        assert_eq!(ev.counters.exclusion_missed, 1);
+        assert!(check(&fixture, &unknown_sub, &g).is_err());
+
+        // Excluded satisfies both forbidden_targets AND explicit excluded_targets.
+        let mut excluded_sub = unknown_sub.clone();
+        excluded_sub.pair_assessments[0].assessment = PairVerdict::Excluded;
+        let g2 = excluded_sub.checked_graph("ex").unwrap();
+        let ev2 = evaluate_case(&fixture, &excluded_sub, &g2).unwrap();
+        assert_eq!(ev2.counters.tp, 1);
+        assert_eq!(ev2.counters.tn, 1);
+        assert_eq!(ev2.counters.exclusion_met, 1);
+        assert_eq!(ev2.counters.exclusion_missed, 0);
+        assert!(check(&fixture, &excluded_sub, &g2).is_ok());
+    }
+
+    #[test]
+    fn invocation_site_assertion_is_not_satisfied_by_transitive_path() {
+        let fixture = Fixture {
+            tier: "L2".into(),
+            directory: None,
+            build_tags: String::new(),
+            cross_compile: None,
+            cgo: None,
+            args: Vec::new(),
+            selected_files: None,
+            omitted_files: Vec::new(),
+            outside_witnesses: Vec::new(),
+            witnesses: vec!["Target".into()],
+            sites: vec![Site {
+                caller: "Invoke".into(),
+                kind: AssertionKind::InvocationSite,
+                call_site: Some("invoke_cb".into()),
+                contract: None,
+                targets: vec!["Target".into()],
+            }],
+            contracts: BTreeMap::new(),
+            conformers: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            forbidden_targets: vec![ForbiddenSite {
+                caller: "Invoke".into(),
+                kind: AssertionKind::InvocationSite,
+                call_site: Some("invoke_cb".into()),
+                targets: vec!["Decoy".into()],
+            }],
+            excluded_targets: Vec::new(),
+        };
+
+        // Transitive path Invoke -> Helper -> Target must NOT satisfy invocation_site Invoke@invoke_cb -> Target.
+        let mut path_only = empty_submission("site", vec!["Invoke", "Helper", "Target", "Decoy"]);
+        path_only
+            .candidate_steps
+            .push(["Invoke".into(), "Helper".into()]);
+        path_only
+            .candidate_steps
+            .push(["Helper".into(), "Target".into()]);
+        let g = path_only.checked_graph("site").unwrap();
+        let ev = evaluate_case(&fixture, &path_only, &g).unwrap();
+        assert_eq!(ev.counters.tp, 0);
+        assert_eq!(ev.counters.fn_count, 1);
+        assert_eq!(ev.counters.tn, 1);
+
+        // Recording exact invocation_site evidence satisfies it cleanly.
+        let mut with_site = path_only;
+        with_site.invocation_sites.push(InvocationSiteCandidates {
+            caller: "Invoke".into(),
+            call_site: "invoke_cb".into(),
+            targets: vec!["Target".into()],
+        });
+        let g2 = with_site.checked_graph("site").unwrap();
+        let ev2 = evaluate_case(&fixture, &with_site, &g2).unwrap();
+        assert_eq!(ev2.counters.tp, 1);
+        assert_eq!(ev2.counters.fn_count, 0);
+        assert_eq!(ev2.counters.tn, 1);
+    }
+
+    #[test]
+    fn bundle_distinguishes_adapter_error_from_unresolved_analyzer_entity() {
+        let fixture = Fixture {
+            tier: "L2".into(),
+            directory: None,
+            build_tags: String::new(),
+            cross_compile: None,
+            cgo: None,
+            args: Vec::new(),
+            selected_files: None,
+            omitted_files: Vec::new(),
+            outside_witnesses: Vec::new(),
+            witnesses: vec!["Target".into()],
+            sites: vec![Site {
+                caller: "Invoke".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                contract: None,
+                targets: vec!["Target".into()],
+            }],
+            contracts: BTreeMap::new(),
+            conformers: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            forbidden_targets: vec![ForbiddenSite {
+                caller: "Target".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                targets: vec!["Invoke".into()],
+            }],
+            excluded_targets: Vec::new(),
+        };
+        let mut cases = BTreeMap::new();
+        cases.insert("adapter_fail".into(), fixture.clone());
+        cases.insert("analyzer_miss".into(), fixture);
+
+        let mut adapter_fail = empty_submission("adapter_fail", vec![]);
+        adapter_fail.status = Some("adapter_error".into());
+        adapter_fail
+            .adapter_errors
+            .push("cli exited with status 2".into());
+
+        let mut analyzer_miss = empty_submission("analyzer_miss", vec!["Target"]);
+        analyzer_miss.unresolved_entities.push(UnresolvedEntity {
+            label: "Invoke".into(),
+            file: Some("main.go".into()),
+            start: Some(42),
+            line: Some(5),
+            reason: "not_found_in_analyzer".into(),
+        });
+
+        let mut subs = BTreeMap::new();
+        subs.insert("adapter_fail".into(), adapter_fail);
+        subs.insert("analyzer_miss".into(), analyzer_miss);
+        let bundle = ReachabilityBundle {
+            schema_version: 1,
+            language: "go".into(),
+            tool: ToolInfo {
+                name: "test".into(),
+                version: "0.1".into(),
+            },
+            cases: subs,
+        };
+        let card = evaluate_bundle(&cases, &bundle, "compiled", "test").unwrap();
+        let af = card.items.iter().find(|i| i.id == "adapter_fail").unwrap();
+        let am = card.items.iter().find(|i| i.id == "analyzer_miss").unwrap();
+        assert_eq!(af.status, "adapter_error");
+        assert_eq!(af.metrics.analyzed_ok, 0);
+        assert!(af.failures.iter().any(|f| f.starts_with("ADAPTER_ERROR:")));
+        assert_eq!(am.status, "ok");
+        assert_eq!(am.metrics.analyzed_ok, 1);
+        assert!(am.failures.iter().any(|f| f.starts_with("UNRESOLVED_ENTITY:")));
+        assert!(am.failures.iter().any(|f| f.starts_with("FN (unresolved entity):")));
+    }
 }

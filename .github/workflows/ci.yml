@@ -89,3 +89,66 @@ jobs:
         run: |
           docker build -f toolchains/go/Containerfile -t ckg-go-validator:ci .
           docker run --rm -v "$PWD:/workspace:ro" ckg-go-validator:ci
+
+  rgctl-adapter-integration:
+    name: Exercise rgctl-adapter against latest released rgctl binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout ckg-correctness
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Download latest released rgctl binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/rgctl-release
+          TAG="$(gh release view --repo rgctl/rgctl --json tagName --jq .tagName)"
+          VER="${TAG#v}"
+          ASSET="rgctl-${VER}-x86_64-unknown-linux-gnu.tar.gz"
+          gh release download "${TAG}" --repo rgctl/rgctl --pattern "${ASSET}" --pattern "SHA256SUMS.txt" --dir /tmp/rgctl-release
+          (cd /tmp/rgctl-release && grep " ${ASSET}\$" SHA256SUMS.txt | sha256sum -c -)
+          tar -xzf "/tmp/rgctl-release/${ASSET}" -C /tmp/rgctl-release
+          BIN="$(find /tmp/rgctl-release -type f -name rgctl -perm -u+x | head -n 1)"
+          test -n "${BIN}"
+          echo "RGCTL_BIN=${BIN}" >> "$GITHUB_ENV"
+          "${BIN}" --version
+
+      - name: Build ckg-conformance and rgctl-adapter
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --release --locked --bin ckg-conformance --bin rgctl-adapter
+
+      - name: Run rgctl-adapter end-to-end and evaluate scorecards
+        run: |
+          mkdir -p scorecards
+          VER="$(git rev-parse --short HEAD)"
+
+          ./target/release/rgctl-adapter cpg --language go --rgctl-bin "$RGCTL_BIN" --out scorecards/rgctl_cpg.json
+          ./target/release/ckg-conformance cpg eval --conformance-version "${VER}" --format json --out scorecards/rgctl_cpg.scorecard.json scorecards/rgctl_cpg.json
+          ./target/release/ckg-conformance report --in scorecards/rgctl_cpg.scorecard.json --format markdown --out scorecards/rgctl_cpg.scorecard.md
+
+          if "$RGCTL_BIN" cpg reachability --help >/dev/null 2>&1; then
+            ./target/release/rgctl-adapter reachability --language go --rgctl-bin "$RGCTL_BIN" --out scorecards/rgctl_reach.json
+            ./target/release/rgctl-adapter witness --language go --rgctl-bin "$RGCTL_BIN" --out scorecards/rgctl_witness.json
+            ./target/release/ckg-conformance reachability eval --conformance-version "${VER}" --format json --out scorecards/rgctl_reach.scorecard.json scorecards/rgctl_reach.json
+            ./target/release/ckg-conformance witness eval --conformance-version "${VER}" --format json --out scorecards/rgctl_witness.scorecard.json scorecards/rgctl_witness.json
+            ./target/release/ckg-conformance report --merge \
+              scorecards/rgctl_cpg.scorecard.json \
+              scorecards/rgctl_reach.scorecard.json \
+              scorecards/rgctl_witness.scorecard.json \
+              --format markdown --out scorecards/rgctl_summary.scorecard.md
+            cat scorecards/rgctl_summary.scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat scorecards/rgctl_cpg.scorecard.md >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> Note: \`rgctl cpg reachability\` is not yet in this release; reachability and witness tracks auto-enable once released." >> "$GITHUB_STEP_SUMMARY"
+          fi

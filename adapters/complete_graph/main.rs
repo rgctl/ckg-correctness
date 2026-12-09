@@ -5,7 +5,7 @@
 //!   - Sanity (Specificity) == 0% on every spec/case
 use ckg_conformance::{
     cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
-    reachability::{load_manifest, ReachabilityBundle, Submission},
+    reachability::{load_manifest, InvocationSiteCandidates, ReachabilityBundle, Submission},
     report::ToolInfo,
     witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
 };
@@ -96,14 +96,28 @@ fn emit_reachability(root: &Path, language: &str) -> Result<String, String> {
                 }
             }
         }
+        let invocation_sites = fixture
+            .all_call_sites()
+            .into_iter()
+            .map(|(caller, call_site)| InvocationSiteCandidates {
+                caller,
+                call_site,
+                targets: bodies.clone(),
+            })
+            .collect();
         cases.insert(
             name.clone(),
             Submission {
                 schema_version: 1,
                 case: name,
+                status: None,
                 bodies,
                 candidate_steps: steps,
                 complete_roots: Vec::new(),
+                pair_assessments: Vec::new(),
+                invocation_sites,
+                unresolved_entities: Vec::new(),
+                adapter_errors: Vec::new(),
             },
         );
     }
@@ -144,6 +158,8 @@ fn emit_witness(root: &Path, language: &str) -> Result<String, String> {
                 status: "ok".into(),
                 bodies,
                 candidate_steps: steps,
+                unresolved_entities: Vec::new(),
+                adapter_errors: Vec::new(),
             },
         );
     }

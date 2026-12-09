@@ -39,7 +39,7 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["ok", "parse_error", "unsupported"]
+          "enum": ["ok", "adapter_error", "parse_error", "unsupported"]
         },
         "bodies": {
           "type": "array",
@@ -55,7 +55,27 @@
             "maxItems": 2,
             "items": { "$ref": "#/$defs/name" }
           }
+        },
+        "unresolved_entities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unresolved_entity" }
+        },
+        "adapter_errors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
         }
+      }
+    },
+    "unresolved_entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "reason"],
+      "properties": {
+        "label": { "$ref": "#/$defs/name" },
+        "file": { "type": "string", "minLength": 1 },
+        "start": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string", "minLength": 1 }
       }
     }
   }

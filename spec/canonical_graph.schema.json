@@ -63,7 +63,7 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["ok", "parse_error", "unsupported"]
+          "enum": ["ok", "adapter_error", "parse_error", "unsupported"]
         },
         "sites": {
           "type": "object",

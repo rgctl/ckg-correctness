@@ -2,12 +2,20 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Counters {
     pub tp: usize,
     pub fn_count: usize,
     pub tn: usize,
     pub fp_forbidden: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exclusion_met: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exclusion_missed: usize,
     pub analyzed_ok: usize,
     pub applicable_total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22,9 +30,15 @@ pub struct ScoreMetrics {
     pub fn_count: usize,
     pub tn: usize,
     pub fp_forbidden: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exclusion_met: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub exclusion_missed: usize,
     pub recall: f64,
     pub sanity: f64,
     pub coverage: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusion_rate: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exhaustive_precision: Option<f64>,
     pub analyzed_ok: usize,
@@ -37,6 +51,8 @@ impl Counters {
         self.fn_count += other.fn_count;
         self.tn += other.tn;
         self.fp_forbidden += other.fp_forbidden;
+        self.exclusion_met += other.exclusion_met;
+        self.exclusion_missed += other.exclusion_missed;
         self.analyzed_ok += other.analyzed_ok;
         self.applicable_total += other.applicable_total;
         match (self.exhaustive_matched, other.exhaustive_matched) {
@@ -55,6 +71,12 @@ impl Counters {
         let recall = ratio(self.tp, self.tp + self.fn_count);
         let sanity = ratio(self.tn, self.tn + self.fp_forbidden);
         let coverage = ratio(self.analyzed_ok, self.applicable_total);
+        let exclusion_total = self.exclusion_met + self.exclusion_missed;
+        let exclusion_rate = if exclusion_total > 0 {
+            Some(ratio(self.exclusion_met, exclusion_total))
+        } else {
+            None
+        };
         let exhaustive_precision = match (self.exhaustive_matched, self.exhaustive_emitted) {
             (Some(m), Some(e)) => Some(if e == 0 { 1.0 } else { m as f64 / e as f64 }),
             _ => None,
@@ -64,9 +86,12 @@ impl Counters {
             fn_count: self.fn_count,
             tn: self.tn,
             fp_forbidden: self.fp_forbidden,
+            exclusion_met: self.exclusion_met,
+            exclusion_missed: self.exclusion_missed,
             recall,
             sanity,
             coverage,
+            exclusion_rate,
             exhaustive_precision,
             analyzed_ok: self.analyzed_ok,
             applicable_total: self.applicable_total,
@@ -170,6 +195,14 @@ impl Scorecard {
                 self.overall.fp_forbidden,
             ));
         }
+        if let Some(ex_rate) = self.overall.exclusion_rate {
+            out.push_str(&format!(
+                "- **Explicit Exclusions:** {} (`met={} missed={}`)\n",
+                pct(ex_rate),
+                self.overall.exclusion_met,
+                self.overall.exclusion_missed,
+            ));
+        }
         if let Some(prec) = self.overall.exhaustive_precision {
             out.push_str(&format!("- **Exhaustive Precision:** {}\n", pct(prec)));
         }
@@ -242,6 +275,12 @@ impl Scorecard {
                             item.id, item.metrics.tn, item.metrics.fp_forbidden
                         ));
                     }
+                    if item.metrics.exclusion_met != 0 {
+                        errors.push(format!(
+                            "{}: empty_graph must have 0 exclusion_met (got {})",
+                            item.id, item.metrics.exclusion_met
+                        ));
+                    }
                 }
                 "complete" => {
                     if item.metrics.fn_count != 0 || item.metrics.tp == 0 {
@@ -256,6 +295,12 @@ impl Scorecard {
                         errors.push(format!(
                             "{}: complete_graph must have 0 TN and >0 FP_forbidden (got TN={}, FP={})",
                             item.id, item.metrics.tn, item.metrics.fp_forbidden
+                        ));
+                    }
+                    if item.metrics.exclusion_met != 0 {
+                        errors.push(format!(
+                            "{}: complete_graph must have 0 exclusion_met (got {})",
+                            item.id, item.metrics.exclusion_met
                         ));
                     }
                 }

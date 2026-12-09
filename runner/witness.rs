@@ -3,7 +3,7 @@
 //! Measures Dynamic Witness Recall over traced runtime executions, strictly
 //! separated from static CFG/PDG/Sanity scoring.
 use crate::{
-    reachability::CandidateGraph,
+    reachability::{CandidateGraph, UnresolvedEntity},
     report::{Counters, ItemScore, Scorecard, ToolInfo},
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ pub struct WitnessSuiteGraph {
     pub status: String,
     pub bodies: Vec<String>,
     pub candidate_steps: Vec<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_entities: Vec<UnresolvedEntity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter_errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,7 +65,10 @@ impl WitnessSubmission {
             return Err("language, tool.name, and tool.version must be non-empty".into());
         }
         for (suite, graph) in &self.suites {
-            if !matches!(graph.status.as_str(), "ok" | "parse_error" | "unsupported") {
+            if !matches!(
+                graph.status.as_str(),
+                "ok" | "adapter_error" | "parse_error" | "unsupported"
+            ) {
                 return Err(format!("{suite}: invalid status {:?}", graph.status));
             }
             let mut body_set = BTreeSet::new();
@@ -133,8 +140,21 @@ pub fn evaluate_witness(
         };
         let mut failures = Vec::new();
         let status = match submission.suites.get(name) {
-            Some(graph) if graph.status == "ok" => {
+            Some(graph) if graph.status == "ok" && graph.adapter_errors.is_empty() => {
                 c.analyzed_ok = 1;
+                let unresolved: BTreeSet<&str> = graph
+                    .unresolved_entities
+                    .iter()
+                    .map(|u| u.label.as_str())
+                    .collect();
+                for u in &graph.unresolved_entities {
+                    let loc = match (&u.file, u.line, u.start) {
+                        (Some(f), Some(l), Some(s)) => format!(" @ {f}:{l} (byte {s})"),
+                        (Some(f), None, Some(s)) => format!(" @ {f} (byte {s})"),
+                        _ => String::new(),
+                    };
+                    failures.push(format!("UNRESOLVED_ENTITY: {}{loc}: {}", u.label, u.reason));
+                }
                 let mut cg = CandidateGraph::default();
                 for body in &graph.bodies {
                     cg.nodes.insert(body.clone());
@@ -147,10 +167,29 @@ pub fn evaluate_witness(
                         c.tp += 1;
                     } else {
                         c.fn_count += 1;
-                        failures.push(format!("FN_witness: {from} -> {to}"));
+                        if unresolved.contains(from.as_str()) || unresolved.contains(to.as_str()) {
+                            failures.push(format!(
+                                "FN_witness (unresolved entity): {from} -> {to}"
+                            ));
+                        } else {
+                            failures.push(format!("FN_witness: {from} -> {to}"));
+                        }
                     }
                 }
                 "ok".to_string()
+            }
+            Some(graph)
+                if graph.status == "adapter_error" || !graph.adapter_errors.is_empty() =>
+            {
+                c.fn_count += spec.observed_paths.len();
+                if graph.adapter_errors.is_empty() {
+                    failures.push("ADAPTER_ERROR: suite reported status adapter_error".into());
+                } else {
+                    for err in &graph.adapter_errors {
+                        failures.push(format!("ADAPTER_ERROR: {err}"));
+                    }
+                }
+                "adapter_error".to_string()
             }
             Some(graph) => {
                 c.fn_count += spec.observed_paths.len();

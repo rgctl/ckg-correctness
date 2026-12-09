@@ -7,6 +7,6 @@ func B() { fmt.Println("B") }
 func Invoke() {
 	f := A
 	func() { p := &f; *p = B }()
-	f()
+	f() // @call invoke_f
 }
 func main() { Invoke() }

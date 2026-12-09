@@ -354,7 +354,7 @@ impl CpgSubmission {
         for (contract, graph) in &self.specs {
             if !matches!(
                 graph.status.as_str(),
-                "ok" | "parse_error" | "unsupported"
+                "ok" | "adapter_error" | "parse_error" | "unsupported"
             ) {
                 return Err(format!("{contract}: invalid status {:?}", graph.status));
             }

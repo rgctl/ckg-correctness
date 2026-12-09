@@ -13,9 +13,19 @@ type Box struct{ F func() }
 type FactoryBox struct{ F func() func() }
 
 func Factory() func()         { return B }
-func Field(a Box)             { F(1); a.F() }
-func Qualified()              { F(1); foreign.F() }
-func Result(a FactoryBox)     { F(1); f := a.F(); f() }
+func Field(a Box) {
+	F(1)
+	a.F() // @call field_call
+}
+func Qualified() {
+	F(1)
+	foreign.F() // @call qualified_call
+}
+func Result(a FactoryBox) {
+	F(1)
+	f := a.F()
+	f() // @call result_call
+}
 func main() {
 	foreign.F = B
 	Field(Box{B})

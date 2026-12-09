@@ -13,7 +13,17 @@ on:
         default: "go"
         type: string
       analyzer_bin:
-        description: "Path to analyzer executable (exported as RGCTL_BIN when non-empty)"
+        description: "Explicit path to analyzer executable (exported as RGCTL_BIN when non-empty)"
+        required: false
+        default: ""
+        type: string
+      rgctl_repo:
+        description: "GitHub repository (owner/name) to build rgctl from when rgctl_ref is set"
+        required: false
+        default: "rgctl/rgctl"
+        type: string
+      rgctl_ref:
+        description: "Git ref (branch, tag, SHA, or refs/pull/<N>/head) to build rgctl from; defaults to latest release when analyzer_bin is empty"
         required: false
         default: ""
         type: string
@@ -32,12 +42,22 @@ on:
       adapter:
         description: "Adapter binary name"
         required: true
-        default: "empty-graph-adapter"
+        default: "rgctl-adapter"
         type: string
       language:
         description: "Target language"
         required: false
         default: "go"
+        type: string
+      rgctl_repo:
+        description: "GitHub repository (owner/name) when building from a PR/branch"
+        required: false
+        default: "rgctl/rgctl"
+        type: string
+      rgctl_ref:
+        description: "Optional git ref to build rgctl from (blank = latest GitHub Release)"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -47,7 +67,7 @@ jobs:
   evaluate:
     name: Evaluate ${{ inputs.adapter }} (${{ inputs.language || 'go' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout ckg-correctness
         uses: actions/checkout@v4
@@ -55,11 +75,48 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run adapter and evaluate all tracks
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Checkout rgctl source (when rgctl_ref is specified)
+        if: inputs.adapter == 'rgctl-adapter' && inputs.analyzer_bin == '' && inputs.rgctl_ref != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.rgctl_repo || 'rgctl/rgctl' }}
+          ref: ${{ inputs.rgctl_ref }}
+          path: .rgctl-src
+
+      - name: Resolve rgctl binary (explicit path, PR ref build, or latest release)
+        if: inputs.adapter == 'rgctl-adapter'
+        env:
+          EXPLICIT_BIN: ${{ inputs.analyzer_bin }}
+          RGCTL_REF: ${{ inputs.rgctl_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "${EXPLICIT_BIN}" ]; then
+            echo "RGCTL_BIN=${EXPLICIT_BIN}" >> "$GITHUB_ENV"
+          elif [ -n "${RGCTL_REF}" ]; then
+            (cd .rgctl-src && cargo build --release --locked --bin rgctl)
+            echo "RGCTL_BIN=$PWD/.rgctl-src/target/release/rgctl" >> "$GITHUB_ENV"
+          else
+            mkdir -p /tmp/rgctl-release
+            TAG="$(gh release view --repo rgctl/rgctl --json tagName --jq .tagName)"
+            VER="${TAG#v}"
+            ASSET="rgctl-${VER}-x86_64-unknown-linux-gnu.tar.gz"
+            gh release download "${TAG}" --repo rgctl/rgctl --pattern "${ASSET}" --pattern "SHA256SUMS.txt" --dir /tmp/rgctl-release
+            (cd /tmp/rgctl-release && grep " ${ASSET}\$" SHA256SUMS.txt | sha256sum -c -)
+            tar -xzf "/tmp/rgctl-release/${ASSET}" -C /tmp/rgctl-release
+            BIN="$(find /tmp/rgctl-release -type f -name rgctl -perm -u+x | head -n 1)"
+            test -n "${BIN}"
+            echo "RGCTL_BIN=${BIN}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run adapter and evaluate all supported tracks
         env:
           ADAPTER: ${{ inputs.adapter }}
           LANG_NAME: ${{ inputs.language || 'go' }}
-          RGCTL_BIN: ${{ inputs.analyzer_bin }}
           CONF_VER: ${{ inputs.conformance_version }}
         run: |
           mkdir -p scorecards
@@ -67,23 +124,33 @@ jobs:
           cargo build --release --locked --bin ckg-conformance --bin "${ADAPTER}"
 
           ./target/release/"${ADAPTER}" cpg --language "${LANG_NAME}" --out scorecards/cpg.submission.json
-          ./target/release/"${ADAPTER}" reachability --language "${LANG_NAME}" --out scorecards/reachability.submission.json
-          ./target/release/"${ADAPTER}" witness --language "${LANG_NAME}" --out scorecards/witness.submission.json
-
           ./target/release/ckg-conformance cpg eval --conformance-version "${VER}" --format json --out scorecards/cpg.scorecard.json scorecards/cpg.submission.json
-          ./target/release/ckg-conformance reachability eval --conformance-version "${VER}" --format json --out scorecards/reachability.scorecard.json scorecards/reachability.submission.json
-          ./target/release/ckg-conformance witness eval --conformance-version "${VER}" --format json --out scorecards/witness.scorecard.json scorecards/witness.submission.json
 
-          ./target/release/ckg-conformance report --merge \
-            scorecards/cpg.scorecard.json \
-            scorecards/reachability.scorecard.json \
-            scorecards/witness.scorecard.json \
-            --format json --out scorecards/summary.scorecard.json
-          ./target/release/ckg-conformance report --merge \
-            scorecards/cpg.scorecard.json \
-            scorecards/reachability.scorecard.json \
-            scorecards/witness.scorecard.json \
-            --format markdown --out scorecards/summary.scorecard.md
+          RUN_REACH=true
+          if [ "${ADAPTER}" = "rgctl-adapter" ] && ! "$RGCTL_BIN" cpg reachability --help >/dev/null 2>&1; then
+            RUN_REACH=false
+          fi
+
+          if [ "${RUN_REACH}" = "true" ]; then
+            ./target/release/"${ADAPTER}" reachability --language "${LANG_NAME}" --out scorecards/reachability.submission.json
+            ./target/release/"${ADAPTER}" witness --language "${LANG_NAME}" --out scorecards/witness.submission.json
+            ./target/release/ckg-conformance reachability eval --conformance-version "${VER}" --format json --out scorecards/reachability.scorecard.json scorecards/reachability.submission.json
+            ./target/release/ckg-conformance witness eval --conformance-version "${VER}" --format json --out scorecards/witness.scorecard.json scorecards/witness.submission.json
+
+            ./target/release/ckg-conformance report --merge \
+              scorecards/cpg.scorecard.json \
+              scorecards/reachability.scorecard.json \
+              scorecards/witness.scorecard.json \
+              --format json --out scorecards/summary.scorecard.json
+            ./target/release/ckg-conformance report --merge \
+              scorecards/cpg.scorecard.json \
+              scorecards/reachability.scorecard.json \
+              scorecards/witness.scorecard.json \
+              --format markdown --out scorecards/summary.scorecard.md
+          else
+            ./target/release/ckg-conformance report --in scorecards/cpg.scorecard.json --format json --out scorecards/summary.scorecard.json
+            ./target/release/ckg-conformance report --in scorecards/cpg.scorecard.json --format markdown --out scorecards/summary.scorecard.md
+          fi
 
           cat scorecards/summary.scorecard.md >> "$GITHUB_STEP_SUMMARY"
 

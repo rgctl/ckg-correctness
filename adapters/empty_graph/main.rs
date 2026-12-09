@@ -72,9 +72,14 @@ fn emit_reachability(root: &Path, language: &str) -> Result<String, String> {
             Submission {
                 schema_version: 1,
                 case: name,
+                status: None,
                 bodies: fixture.all_bodies(),
                 candidate_steps: Vec::new(),
                 complete_roots: Vec::new(),
+                pair_assessments: Vec::new(),
+                invocation_sites: Vec::new(),
+                unresolved_entities: Vec::new(),
+                adapter_errors: Vec::new(),
             },
         );
     }
@@ -106,6 +111,8 @@ fn emit_witness(root: &Path, language: &str) -> Result<String, String> {
                 status: "ok".into(),
                 bodies: spec.all_bodies(),
                 candidate_steps: Vec::new(),
+                unresolved_entities: Vec::new(),
+                adapter_errors: Vec::new(),
             },
         );
     }

@@ -12,6 +12,6 @@ func Invoke() {
 	case f = <-ch:
 	default:
 	}
-	f()
+	f() // @call invoke_f
 }
 func main() { Invoke() }
