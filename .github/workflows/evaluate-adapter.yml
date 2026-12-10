@@ -27,6 +27,10 @@ on:
         required: false
         default: ""
         type: string
+      conformance_ref:
+        description: "The same pinned ckg-correctness ref used in the workflow call"
+        required: true
+        type: string
       conformance_version:
         description: "Pinned conformance version label (defaults to git short SHA)"
         required: false
@@ -71,6 +75,10 @@ jobs:
     steps:
       - name: Checkout ckg-correctness
         uses: actions/checkout@v4
+        with:
+          repository: rgctl/ckg-correctness
+          ref: ${{ inputs.conformance_ref || github.sha }}
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -113,46 +121,85 @@ jobs:
             echo "RGCTL_BIN=${BIN}" >> "$GITHUB_ENV"
           fi
 
+      - name: Detect public reachability capabilities
+        id: capabilities
+        env:
+          ADAPTER: ${{ inputs.adapter }}
+          EXPLICIT_BIN: ${{ inputs.analyzer_bin }}
+          RGCTL_REF: ${{ inputs.rgctl_ref }}
+        run: |
+          witness=true
+          reachability=true
+          if [ "$ADAPTER" = rgctl-adapter ]; then
+            witness=false
+            reachability=false
+            if help=$("$RGCTL_BIN" cpg reachability --help 2>/dev/null); then
+              witness=true
+              if grep -q -- '--at' <<< "$help"; then
+                reachability=true
+              fi
+            fi
+            if { [ -n "$RGCTL_REF" ] || [ -n "$EXPLICIT_BIN" ]; } && [ "$reachability" != true ]; then
+              echo "The configured rgctl must support cpg reachability --at" >&2
+              exit 1
+            fi
+          fi
+          echo "witness=$witness" >> "$GITHUB_OUTPUT"
+          echo "reachability=$reachability" >> "$GITHUB_OUTPUT"
+
+      - name: Verify adapter obligations against the configured rgctl binary
+        if: inputs.adapter == 'rgctl-adapter'
+        env:
+          RUSTFLAGS: "-D warnings"
+          RUN_WITNESS: ${{ steps.capabilities.outputs.witness }}
+          RUN_REACHABILITY: ${{ steps.capabilities.outputs.reachability }}
+        run: |
+          cargo test --locked --bin rgctl-adapter public_cpg_workflow -- --ignored
+          if [ "$RUN_WITNESS" = true ]; then
+            cargo test --locked --bin rgctl-adapter public_witness_workflow -- --ignored
+          fi
+          if [ "$RUN_REACHABILITY" = true ]; then
+            cargo test --locked --bin rgctl-adapter public_reachability_workflow -- --ignored
+          fi
+
       - name: Run adapter and evaluate all supported tracks
         env:
+          RUSTFLAGS: "-D warnings"
           ADAPTER: ${{ inputs.adapter }}
           LANG_NAME: ${{ inputs.language || 'go' }}
           CONF_VER: ${{ inputs.conformance_version }}
+          RUN_WITNESS: ${{ steps.capabilities.outputs.witness }}
+          RUN_REACHABILITY: ${{ steps.capabilities.outputs.reachability }}
         run: |
           mkdir -p scorecards
           VER="${CONF_VER:-$(git rev-parse --short HEAD)}"
-          cargo build --release --locked --bin ckg-conformance --bin "${ADAPTER}"
+          cargo build --release --locked --bin ckg-conformance --bin "$ADAPTER"
 
-          ./target/release/"${ADAPTER}" cpg --language "${LANG_NAME}" --out scorecards/cpg.submission.json
-          ./target/release/ckg-conformance cpg eval --conformance-version "${VER}" --format json --out scorecards/cpg.scorecard.json scorecards/cpg.submission.json
+          tracks=(cpg)
+          if [ "$RUN_REACHABILITY" = true ]; then tracks+=(reachability); fi
+          if [ "$RUN_WITNESS" = true ]; then tracks+=(witness); fi
+          scorecards=()
+          for track in "${tracks[@]}"; do
+            "./target/release/$ADAPTER" "$track" --language "$LANG_NAME" --out "scorecards/$track.submission.json"
+            ./target/release/ckg-conformance "$track" eval --conformance-version "$VER" --format json --out "scorecards/$track.scorecard.json" "scorecards/$track.submission.json"
+            scorecards+=("scorecards/$track.scorecard.json")
+          done
 
-          RUN_REACH=true
-          if [ "${ADAPTER}" = "rgctl-adapter" ] && ! "$RGCTL_BIN" cpg reachability --help >/dev/null 2>&1; then
-            RUN_REACH=false
+          report=(--merge "${scorecards[@]}")
+          if [ "${#scorecards[@]}" -eq 1 ]; then
+            report=(--in "${scorecards[0]}")
           fi
-
-          if [ "${RUN_REACH}" = "true" ]; then
-            ./target/release/"${ADAPTER}" reachability --language "${LANG_NAME}" --out scorecards/reachability.submission.json
-            ./target/release/"${ADAPTER}" witness --language "${LANG_NAME}" --out scorecards/witness.submission.json
-            ./target/release/ckg-conformance reachability eval --conformance-version "${VER}" --format json --out scorecards/reachability.scorecard.json scorecards/reachability.submission.json
-            ./target/release/ckg-conformance witness eval --conformance-version "${VER}" --format json --out scorecards/witness.scorecard.json scorecards/witness.submission.json
-
-            ./target/release/ckg-conformance report --merge \
-              scorecards/cpg.scorecard.json \
-              scorecards/reachability.scorecard.json \
-              scorecards/witness.scorecard.json \
-              --format json --out scorecards/summary.scorecard.json
-            ./target/release/ckg-conformance report --merge \
-              scorecards/cpg.scorecard.json \
-              scorecards/reachability.scorecard.json \
-              scorecards/witness.scorecard.json \
-              --format markdown --out scorecards/summary.scorecard.md
-          else
-            ./target/release/ckg-conformance report --in scorecards/cpg.scorecard.json --format json --out scorecards/summary.scorecard.json
-            ./target/release/ckg-conformance report --in scorecards/cpg.scorecard.json --format markdown --out scorecards/summary.scorecard.md
-          fi
-
+          ./target/release/ckg-conformance report "${report[@]}" --format json --out scorecards/summary.scorecard.json
+          ./target/release/ckg-conformance report "${report[@]}" --format markdown --out scorecards/summary.scorecard.md
           cat scorecards/summary.scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$RUN_REACHABILITY" != true ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> Invocation-site evaluation requires \`rgctl cpg reachability --at\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$RUN_WITNESS" != true ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> Witness evaluation requires \`rgctl cpg reachability\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload generated scorecard artifacts
         uses: actions/upload-artifact@v4
