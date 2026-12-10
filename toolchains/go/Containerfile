@@ -1,0 +1,16 @@
+# Hermetic Go compiler & witness validation container (#293 Strategy B).
+# Build: docker build -f toolchains/go/Containerfile -t ckg-go-validator .
+# Run:   docker run --rm -v "$PWD:/workspace:ro" ckg-go-validator
+
+FROM rust:1-bookworm AS builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY runner/ ./runner/
+COPY toolchains/go/validate.rs ./toolchains/go/validate.rs
+COPY adapters/ ./adapters/
+RUN cargo build --release --locked --bin go-toolchain-validate
+
+FROM golang:1.24-bookworm
+COPY --from=builder /src/target/release/go-toolchain-validate /usr/local/bin/go-toolchain-validate
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/go-toolchain-validate", "--root", "/workspace"]

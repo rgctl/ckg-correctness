@@ -1,2 +1,6 @@
 /target/
 __pycache__/
+/scorecards/
+*.scorecard.json
+*.scorecard.md
+/openspec/

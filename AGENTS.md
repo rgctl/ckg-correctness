@@ -1,0 +1,73 @@
+# AGENTS.md — Operational Guidelines for Coding Agents
+
+This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnostic conformance suite** for code-graph analyzers (aligned with `rgctl/rgctl#293`). Every rule below is normative for automated agents working in this repo.
+
+## 1. Non-Negotiable Correctness & Isolation Invariants
+
+1. **Strict impartiality:** `runner/`, `spec/canonical_graph.schema.json`, `spec/dynamic_witness.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/`, and `toolchains/` **MUST NOT** reference `rgctl` or any other specific analyzer (enforced in CI via `grep`).
+2. **Black-box adapters only:** Any analyzer-specific logic lives exclusively in its isolated `[[bin]]` under `adapters/<tool>/main.rs` and communicates with `ckg-conformance` solely through versioned JSON files.
+3. **Never add tool-specific `xfail`s or `known_gaps`:** `spec/matrix.toml` permits only tool-agnostic `applicable` and `not_applicable` states. Unmet analyzer capabilities must remain transparently visible in generated scorecards.
+4. **Never weaken anti-gaming controls:** Every CPG spec and every reachability case **must** include both positive (`MUST_EXIST`) and negative (`MUST_NOT_EXIST` / `forbidden_targets`) assertions that defeat `empty-graph-adapter` (0% Recall, 100% Sanity) and `complete-graph-adapter` (100% Recall, 0% Sanity).
+5. **Never commit generated scorecards or local `openspec/` plans:** Scorecards (`scorecards/`, `*.scorecard.json`, `*.scorecard.md`) and `/openspec/` are local/CI artifacts (listed in `.gitignore`), never committed git state.
+6. **Keep analyzer-internal tests out of this repo:** Snapshot persistence, spill/compaction, incremental updater, cache invalidation, and CLI flag contract tests belong in the analyzer's own repository, not here.
+
+## 2. Tech Stack & Dependency Discipline
+
+- **Pure Rust + target language compilers:** Implement runner, adapters, and toolchain validators in Rust (`Cargo.toml` `[[bin]]` targets). Do **not** introduce Python scripts for conformance logic (`scripts/check-no-ai-commit-trailers.py` is the only Python file, shared with org commit-policy CI).
+- **Minimal dependencies:** Keep `Cargo.toml` lean (`serde`, `serde_json`, and Rust `std` only unless explicitly approved). Always verify with `--locked`.
+- **Zero compiler warnings:** All Rust code must compile cleanly under `RUSTFLAGS="-D warnings"`.
+
+## 3. Repository Map
+
+| Path | Ownership |
+| --- | --- |
+| `spec/canonical_graph.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/` | #293 CPG conformance contract, 24-language matrix, and construct catalogs |
+| `spec/reachability/` | Conservative runtime reachability schema, format, and proof documents |
+| `corpora/cpg/<lang>/` | Single-file `@site` / `@assert` CPG specs (currently Go; other languages deferred until Go is proven) |
+| `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` |
+| `runner/` | Impartial `ckg_conformance` library (`lib.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
+| `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `oracle/main.go`) |
+| `adapters/` | Isolated `empty-graph-adapter`, `complete-graph-adapter`, and black-box `rgctl-adapter` |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the exact spec-authoring rules and fixture templates.
+
+## 4. Mandatory Verification Before Completing Work
+
+Run these checks before finishing any code or corpus change:
+
+```sh
+# 1. Isolation check (must exit 0 with no matches)
+! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/
+
+# 2. Strict Rust build & tests
+RUSTFLAGS="-D warnings" cargo test --locked
+RUSTFLAGS="-D warnings" cargo build --locked --bins
+
+# 3. Schema, matrix, construct-catalog, and corpus validation
+cargo run --locked --bin ckg-conformance -- validate
+
+# 4. Compiler & witness validation (Go)
+cargo run --locked --bin go-toolchain-validate
+
+# 5. Adversarial baselines on both tracks
+cargo run --locked --bin empty-graph-adapter -- cpg --language go --out /tmp/e_cpg.json
+cargo run --locked --bin complete-graph-adapter -- cpg --language go --out /tmp/c_cpg.json
+cargo run --locked --bin empty-graph-adapter -- reachability --language go --out /tmp/e_reach.json
+cargo run --locked --bin complete-graph-adapter -- reachability --language go --out /tmp/c_reach.json
+cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty /tmp/e_cpg.json > /dev/null
+cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete /tmp/c_cpg.json > /dev/null
+cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty /tmp/e_reach.json > /dev/null
+cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete /tmp/c_reach.json > /dev/null
+rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json
+```
+
+If you modify files under `openspec/`, also run:
+
+```sh
+OPENSPEC_TELEMETRY=0 openspec validate --all --strict
+```
+
+## 5. Commit & PR Policy
+
+- Every commit **must** carry a `Signed-off-by:` DCO trailer (`git commit -s`).
+- Never include AI attribution trailers (e.g., `Co-Authored-By:` referencing AI tools); [.github/workflows/commit-policy.yml](.github/workflows/commit-policy.yml) rejects them.

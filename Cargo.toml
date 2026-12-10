@@ -5,9 +5,29 @@ edition = "2021"
 license = "MIT"
 publish = false
 
+[lib]
+name = "ckg_conformance"
+path = "runner/lib.rs"
+
 [[bin]]
-name = "reachability"
+name = "ckg-conformance"
 path = "runner/main.rs"
+
+[[bin]]
+name = "go-toolchain-validate"
+path = "toolchains/go/validate.rs"
+
+[[bin]]
+name = "empty-graph-adapter"
+path = "adapters/empty_graph/main.rs"
+
+[[bin]]
+name = "complete-graph-adapter"
+path = "adapters/complete_graph/main.rs"
+
+[[bin]]
+name = "rgctl-adapter"
+path = "adapters/rgctl/main.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

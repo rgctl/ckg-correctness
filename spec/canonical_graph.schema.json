@@ -1,22 +1,100 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Go runtime reachability submission, version 1",
-  "description": "Candidate execution projection for one named corpus boundary.",
+  "title": "Canonical Code Property Graph (CPG) Conformance Submission, version 1",
+  "description": "Tool-agnostic batched graph export anchored to inline @site markers for one language corpus.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "case", "bodies", "candidate_steps", "complete_roots"],
+  "required": ["schema_version", "language", "tool", "specs"],
   "properties": {
-    "schema_version": {"type": "integer", "const": 1},
-    "case": {"type": "string", "minLength": 1},
-    "bodies": {"$ref": "#/$defs/names"},
-    "candidate_steps": {
-      "type": "array", "uniqueItems": true,
-      "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/name"}}
+    "schema_version": {
+      "type": "integer",
+      "const": 1
     },
-    "complete_roots": {"$ref": "#/$defs/names"}
+    "language": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "specs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/spec_graph"
+      }
+    }
   },
   "$defs": {
-    "name": {"type": "string", "minLength": 1},
-    "names": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}}
+    "site_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "site_loc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "edge_pair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/site_id" }
+    },
+    "data_dep_edge": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/site_id" }
+    },
+    "spec_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "sites", "cfg", "data_dep", "ctrl_dep", "call", "dag"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ok", "adapter_error", "parse_error", "unsupported"]
+        },
+        "sites": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/site_loc" }
+        },
+        "cfg": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/edge_pair" }
+        },
+        "data_dep": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/data_dep_edge" }
+        },
+        "ctrl_dep": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/edge_pair" }
+        },
+        "call": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/edge_pair" }
+        },
+        "dag": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/edge_pair" }
+        }
+      }
+    }
   }
 }

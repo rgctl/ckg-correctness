@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Go runtime reachability submission, version 1",
+  "description": "Candidate execution projection, per-pair verdicts, and invocation-site evidence for one named corpus boundary.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "case", "bodies", "candidate_steps", "complete_roots"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "case": {"type": "string", "minLength": 1},
+    "status": {
+      "type": "string",
+      "enum": ["ok", "adapter_error", "parse_error", "unsupported"]
+    },
+    "bodies": {"$ref": "#/$defs/names"},
+    "candidate_steps": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/name"}}
+    },
+    "complete_roots": {"$ref": "#/$defs/names"},
+    "pair_assessments": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/pair_assessment"}
+    },
+    "invocation_sites": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/invocation_site"}
+    },
+    "unresolved_entities": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/unresolved_entity"}
+    },
+    "adapter_errors": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "names": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+    "pair_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "assessment"],
+      "properties": {
+        "from": {"$ref": "#/$defs/name"},
+        "to": {"$ref": "#/$defs/name"},
+        "assessment": {
+          "type": "string",
+          "enum": ["candidate", "excluded", "unknown"]
+        }
+      }
+    },
+    "invocation_site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["caller", "call_site", "targets"],
+      "properties": {
+        "caller": {"$ref": "#/$defs/name"},
+        "call_site": {"$ref": "#/$defs/name"},
+        "targets": {"$ref": "#/$defs/names"}
+      }
+    },
+    "unresolved_entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "reason"],
+      "properties": {
+        "label": {"$ref": "#/$defs/name"},
+        "file": {"type": "string", "minLength": 1},
+        "start": {"type": "integer", "minimum": 0},
+        "line": {"type": "integer", "minimum": 1},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "direct": {
+    "tier": "L1",
+    "source_dir": "corpora/reachability/go/direct",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "Target"]
+    ]
+  },
+  "interface": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/interface",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "MemoryStore.Save"],
+      ["Invoke", "SQLStore.Save"]
+    ]
+  },
+  "embedded_interface": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/embedded_interface",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "A.Run"],
+      ["Invoke", "B.Run"]
+    ]
+  },
+  "callback": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/callback",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "Target"]
+    ]
+  },
+  "callable_storage": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/callable_storage",
+    "observed_paths": [
+      ["Dispatch", "Make.func1"],
+      ["Make.func1", "Worker.Run"]
+    ]
+  },
+  "function_transfers": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/function_transfers",
+    "observed_paths": [
+      ["ThroughField", "FieldTarget"],
+      ["Receive", "ChannelTarget"],
+      ["Rebind", "Rebind.func1"],
+      ["Rebind.func1", "Before"],
+      ["Rebind.func1", "After"]
+    ]
+  },
+  "activation": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/activation",
+    "observed_paths": [
+      ["init", "Boot"],
+      ["Spawn", "AsyncTarget"],
+      ["Later", "DeferredTarget"]
+    ]
+  },
+  "initializers": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/initializers",
+    "observed_paths": [
+      ["initialized", "Initialize"],
+      ["Initialize", "hook.func1"],
+      ["hook.func1", "PackageTarget"],
+      ["init#1", "First"],
+      ["init#2", "Second"]
+    ]
+  },
+  "iteration": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/iteration",
+    "observed_paths": [
+      ["RangeOver", "Sequence"],
+      ["Sequence", "Visit"]
+    ]
+  },
+  "package_identity": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/package_identity",
+    "observed_paths": [
+      ["main", "api.Invoke"],
+      ["api.Invoke", "api.Inner.hidden"]
+    ]
+  },
+  "capture_pointer": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/capture_pointer",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "B"]
+    ]
+  },
+  "capture_shadow": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/capture_shadow",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke.func1", "B"]
+    ]
+  },
+  "range_capture": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/range_capture",
+    "observed_paths": [
+      ["Sequence", "Sequence.func1"],
+      ["Sequence.func1", "Visit"]
+    ]
+  },
+  "reflection": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflection",
+    "observed_paths": [
+      ["main", "Invoke"],
+      ["Invoke", "SQLStore.Save"]
+    ]
+  },
+  "reflect_values": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_values",
+    "observed_paths": [
+      ["Indexed", "Ops.Alpha"],
+      ["Indexed", "Ops.Beta"],
+      ["Spread", "Variadic"],
+      ["UseMade", "Bridge"],
+      ["ReadBack", "Stored"]
+    ]
+  }
+}

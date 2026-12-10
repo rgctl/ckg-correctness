@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dynamic Witness Recall Submission, version 1",
+  "description": "Phase 2 optional Dynamic Witness track submission (#293 Strategy B), kept strictly separate from static CFG/PDG/Sanity scoring.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "language", "tool", "suites"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "language": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "suites": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/suite_graph"
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1 },
+    "suite_graph": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "bodies", "candidate_steps"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ok", "adapter_error", "parse_error", "unsupported"]
+        },
+        "bodies": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/name" }
+        },
+        "candidate_steps": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "$ref": "#/$defs/name" }
+          }
+        },
+        "unresolved_entities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unresolved_entity" }
+        },
+        "adapter_errors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "unresolved_entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "reason"],
+      "properties": {
+        "label": { "$ref": "#/$defs/name" },
+        "file": { "type": "string", "minLength": 1 },
+        "start": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

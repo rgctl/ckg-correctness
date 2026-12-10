@@ -1,0 +1,251 @@
+# Canonical semantic contracts for the 24-language CPG conformance track (#293).
+# Tiers:
+#   L1 - Core structural & procedural semantics
+#   L2 - Language-aware static semantics
+#   L3 - Deep / whole-program / dynamic semantics
+
+[contracts.CFG-01_IF_ELSE_MERGE]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern", "declarative_dsl"]
+description = "Disjoint if/else arms merge into post-branch continuation without cross-arm paths."
+
+[contracts.CFG-02_NESTED_BRANCH]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Nested conditional branches preserve inner/outer branch isolation and merge."
+
+[contracts.CFG-03_LOOP_BACKEDGE]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Loop body connects back to header condition and exits to post-loop continuation."
+
+[contracts.CFG-04_LOOP_BREAK_CONTINUE]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "break jumps to post-loop exit; continue jumps to loop header/post, skipping trailing body."
+
+[contracts.CFG-05_SWITCH_MULTIWAY]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern", "declarative_dsl"]
+description = "Multiway switch/case dispatches to disjoint cases and merges after the switch."
+
+[contracts.CFG-06_SWITCH_FALLTHROUGH]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Explicit or implicit switch case fallthrough connects adjacent arms while non-falling arms stay disjoint."
+
+[contracts.CFG-07_EARLY_RETURN_DEAD_CODE]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Unconditional early return terminates the branch so trailing code is unreachable."
+
+[contracts.CFG-08_DEFER_CLEANUP_ORDER]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems"]
+description = "Deferred cleanup statements execute on function exit in LIFO order."
+
+[contracts.CFG-09_GOTO_LABEL_JUMP]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Explicit goto transfers control to the target label while skipping bypassed statements."
+
+[contracts.CFG-10_SHORT_CIRCUIT_BOOL]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Short-circuit boolean operators allow bypassing RHS evaluation when LHS decides the predicate."
+
+[contracts.CFG-11_SELECT_CHANNEL_DISPATCH]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems"]
+description = "Channel select statement dispatches to disjoint communication cases and merges afterwards."
+
+[contracts.CFG-12_RANGE_LOOP_ITERATION]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Iterator/range loop header reaches body and post-loop exit with backedge from body."
+
+[contracts.CFG-13_ASYNC_AWAIT_SUSPENSION]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Async/await suspension point preserves control flow from pre-await through continuation while isolating skipped branches."
+
+[contracts.CFG-14_GENERATOR_YIELD_RESUME]
+tier = "L2"
+family = "cfg"
+archetypes = ["dynamic_scripting"]
+description = "Generator yield suspends and resumes to subsequent statements while keeping unreachable post-return code isolated."
+
+[contracts.CFG-15_NULL_SAFE_CHAIN]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Null-safe navigation/coalescing operator branches around dereference when receiver is null and merges afterwards."
+
+[contracts.CFG-16_RAII_DROP_ORDER]
+tier = "L3"
+family = "cfg"
+archetypes = ["imperative_systems"]
+description = "Implicit RAII destructors execute in reverse declaration order on all scope exit paths."
+
+[contracts.EXC-01_TRY_CATCH_DISPATCH]
+tier = "L2"
+family = "cfg"
+archetypes = ["managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Throwing inside try reaches matching catch handler while skipping post-throw try statements."
+
+[contracts.EXC-02_FINALLY_ON_THROW]
+tier = "L2"
+family = "cfg"
+archetypes = ["managed_oop", "dynamic_scripting"]
+description = "finally block executes on both normal completion and exceptional exit paths."
+
+[contracts.EXC-03_ERROR_PROPAGATION]
+tier = "L1"
+family = "cfg"
+archetypes = ["imperative_systems", "functional_pattern"]
+description = "Explicit error check returns early on non-nil error and falls through to success path otherwise."
+
+[contracts.EXC-04_PANIC_RECOVER_DEFER]
+tier = "L2"
+family = "cfg"
+archetypes = ["imperative_systems"]
+description = "panic transfers control to deferred recover handler while making post-panic statements unreachable."
+
+[contracts.PDG-01_STRAIGHT_LINE_DEF_USE]
+tier = "L1"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Straight-line variable definition flows to subsequent read without reverse flow."
+
+[contracts.PDG-02_BRANCH_JOIN_DEF_USE]
+tier = "L1"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Definitions from both if/else branches reach a post-merge use while staying isolated from each other."
+
+[contracts.PDG-03_LEXICAL_SHADOWING]
+tier = "L2"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Inner-scope shadowed variable binds inner uses without killing or leaking to outer-scope uses."
+
+[contracts.PDG-04_LOOP_CARRIED_DEF_USE]
+tier = "L1"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Loop-body update flows back to loop condition/body use on subsequent iterations."
+
+[contracts.PDG-05_DEF_KILL]
+tier = "L1"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Unconditional redefinition kills an earlier definition before a subsequent use."
+
+[contracts.PDG-06_CONTROL_DEP_BRANCH]
+tier = "L1"
+family = "ctrl_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Statements inside a conditional arm are control-dependent on the governing branch predicate."
+
+[contracts.PDG-07_CONTROL_DEP_POST_MERGE]
+tier = "L1"
+family = "ctrl_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Unconditional post-merge statement is not control-dependent on the preceding branch predicate."
+
+[contracts.PDG-08_SHORT_CIRCUIT_DEF_USE]
+tier = "L2"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Definition evaluated inside a branch guarded by a short-circuit predicate reaches guarded uses only."
+
+[contracts.PDG-09_POINTER_ALIAS_WRITE]
+tier = "L3"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Write through a pointer/reference alias reaches subsequent reads of the aliased variable."
+
+[contracts.PDG-10_PATTERN_MATCH_BINDING]
+tier = "L2"
+family = "data_dep"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Destructuring pattern-match binding flows to guarded arm uses without leaking to sibling arms."
+
+[contracts.CG-01_DIRECT_CALL]
+tier = "L1"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern", "declarative_dsl"]
+description = "Direct function call resolves to the declared target and excludes unrelated decoys."
+
+[contracts.CG-02_METHOD_RECEIVER_CALL]
+tier = "L1"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Method call on a concrete receiver resolves to its declared method and excludes other receiver types."
+
+[contracts.CG-03_INTERFACE_DISPATCH]
+tier = "L2"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Interface/virtual dispatch resolves to conforming implementations and excludes non-conforming decoys."
+
+[contracts.CG-04_FIRST_CLASS_CALLBACK]
+tier = "L2"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Higher-order function parameter invocation resolves to supplied callback and excludes unpassed decoys."
+
+[contracts.CG-05_CLOSURE_CAPTURE]
+tier = "L2"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Invoking a closure resolves to the closure body and preserves captured variable data dependence."
+
+[contracts.CG-06_CONCURRENT_SPAWN]
+tier = "L2"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
+description = "Concurrent spawn (go/task/thread) creates a call edge to the spawned callable and excludes decoys."
+
+[contracts.CG-07_REFLECTION_DYNAMIC_CALL]
+tier = "L3"
+family = "call"
+archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting"]
+description = "Reflective or dynamic invocation resolves to the reflectively named target and excludes unrelated methods."
+
+[contracts.CG-08_PIPE_OPERATOR_FLOW]
+tier = "L1"
+family = "call"
+archetypes = ["functional_pattern"]
+description = "Pipe operator chains direct call edges in stage order without skipping or reversing pipeline stages."
+
+[contracts.DAG-01_CTE_FLOW]
+tier = "L2"
+family = "dag"
+archetypes = ["declarative_dsl"]
+description = "Declarative CTE / subquery data flow connects producer query to consumer while isolating independent CTEs."
+
+[contracts.DAG-02_RESOURCE_DEPENDENCY]
+tier = "L2"
+family = "dag"
+archetypes = ["declarative_dsl"]
+description = "Infrastructure/DSL resource dependency DAG connects referenced resources and excludes unrelated resources."
+
+[contracts.DAG-03_TEMPLATE_INCLUDE_FLOW]
+tier = "L2"
+family = "dag"
+archetypes = ["declarative_dsl"]
+description = "Template/document include or reference edges connect declared targets without spurious cross-links."
