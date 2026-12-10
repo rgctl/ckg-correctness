@@ -282,6 +282,30 @@ fn public_cpg_workflow() {
 }
 
 #[test]
+fn formal_invocation_uses_the_bound_operand_slot() {
+    let operands = serde_json::json!({
+        "formals": [{"name": 0, "value": 0}],
+        "local_writes": [{"slot": 3, "value": 0}, {"slot": 4, "value": 5}],
+        "local_uses": [{"slot": 3, "value": 6}, {"slot": 4, "value": 7}],
+    });
+    assert_eq!(formal_binding_reads(&operands), BTreeSet::from([6]));
+}
+
+#[test]
+#[ignore = "requires RGCTL_BIN with invocation-site candidate queries"]
+fn public_callback_call_workflow() {
+    let binary = resolve_rgctl(None).unwrap();
+    let output = run_cpg(&binary, Path::new(ROOT), "go").unwrap();
+    let submission: CpgSubmission = serde_json::from_str(&output).unwrap();
+    submission.validate().unwrap();
+    assert!(
+        submission.specs["CG-04_FIRST_CLASS_CALLBACK"]
+            .call
+            .contains(&["call_site".to_owned(), "target_fn".to_owned()])
+    );
+}
+
+#[test]
 #[ignore = "requires RGCTL_BIN with the structural dispatch query"]
 fn public_structural_dispatch_workflow() {
     let binary = resolve_rgctl(None).unwrap();

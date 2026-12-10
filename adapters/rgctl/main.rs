@@ -122,6 +122,31 @@ fn checked_invocation_reply(reply: Value, from: &str, at: u32) -> Result<Invocat
     Ok(reply)
 }
 
+/// Identify reads of formal bindings by operand identity. Two locals with the
+/// same source spelling can have different slots.
+fn formal_binding_reads(operands: &Value) -> BTreeSet<u64> {
+    let facts = |field: &str| operands[field].as_array().into_iter().flatten();
+    let formal_values: BTreeSet<_> = facts("formals")
+        .filter_map(|formal| formal["value"].as_u64())
+        .collect();
+    let formal_slots: BTreeSet<_> = facts("local_writes")
+        .filter(|write| {
+            write["value"]
+                .as_u64()
+                .is_some_and(|value| formal_values.contains(&value))
+        })
+        .filter_map(|write| write["slot"].as_u64())
+        .collect();
+    facts("local_uses")
+        .filter(|read| {
+            read["slot"]
+                .as_u64()
+                .is_some_and(|slot| formal_slots.contains(&slot))
+        })
+        .filter_map(|read| read["value"].as_u64())
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 struct EntityRow {
     id: String,
@@ -1152,16 +1177,29 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
             Ok(value)
         };
         let cfg_json = inspect("cfg")?;
-        let has_nested_callable = cfg_json
-            .pointer("/operands/diagnostics")
-            .and_then(Value::as_array)
+        let operands = &cfg_json["operands"];
+        let has_nested_callable = operands["diagnostics"]
+            .as_array()
             .is_some_and(|diagnostics| diagnostics.iter().any(|fact| fact["kind"] == "NestedCallable"));
-        if invocation_queries && (dispatch_callers.contains(row.id.as_str()) || has_nested_callable) {
+        let check_existing_dispatch =
+            dispatch_callers.contains(row.id.as_str()) || has_nested_callable;
+        let formal_reads = if invocation_queries {
+            formal_binding_reads(operands)
+        } else {
+            BTreeSet::new()
+        };
+        if invocation_queries && (check_existing_dispatch || !formal_reads.is_empty()) {
             let source = file_bytes.get(file_name)
                 .ok_or_else(|| format!("adapter error: missing staged source for {file_name}"))?;
-            let calls = cfg_json.pointer("/operands/calls").and_then(Value::as_array)
+            let calls = operands["calls"].as_array()
                 .ok_or_else(|| format!("adapter error: inspect {} missing CFG call operands", row.name))?;
             for call in calls {
+                let invokes_formal = call["callee"]
+                    .as_u64()
+                    .is_some_and(|callee| formal_reads.contains(&callee));
+                if !check_existing_dispatch && !invokes_formal {
+                    continue;
+                }
                 let at = call.pointer("/span/start").and_then(Value::as_u64)
                     .and_then(|offset| u32::try_from(offset).ok())
                     .filter(|&offset| (offset as usize) < source.len())
@@ -1178,7 +1216,11 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
                 )?;
                 let reply = checked_invocation_reply(reply, &row.id, at)
                     .map_err(|error| format!("adapter error: invalid invocation at {}:{line}: {error}", row.name))?;
-                if !reply.structural_dispatch && !reply.resolved_bindings {
+                // At a formal invocation the public result is a candidate set,
+                // which can include fallback targets under partial caller coverage.
+                if !reply.available
+                    || !(invokes_formal || reply.structural_dispatch || reply.resolved_bindings)
+                {
                     continue;
                 }
                 for target in &reply.targets {

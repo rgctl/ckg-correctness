@@ -160,6 +160,7 @@ jobs:
           fi
           if [ "$RUN_REACHABILITY" = true ]; then
             cargo test --locked --bin rgctl-adapter public_reachability_workflow -- --ignored
+            cargo test --locked --bin rgctl-adapter public_callback_call_workflow -- --ignored
           fi
 
       - name: Run adapter and evaluate all supported tracks
