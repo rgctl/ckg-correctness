@@ -5,7 +5,7 @@
 //!   - Sanity (Specificity) == 100% on every spec/case
 use ckg_conformance::{
     cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
-    reachability::{load_manifest, ReachabilityBundle, Submission},
+    reachability::{load_manifest, InvocationSiteCandidates, ReachabilityBundle, Submission},
     report::ToolInfo,
     witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
 };
@@ -77,7 +77,9 @@ fn emit_reachability(root: &Path, language: &str) -> Result<String, String> {
                 candidate_steps: Vec::new(),
                 complete_roots: Vec::new(),
                 pair_assessments: Vec::new(),
-                invocation_sites: Vec::new(),
+                invocation_sites: fixture.all_call_sites().into_iter().map(|(caller, call_site)| {
+                    InvocationSiteCandidates { caller, call_site, targets: Vec::new() }
+                }).collect(),
                 unresolved_entities: Vec::new(),
                 adapter_errors: Vec::new(),
             },

@@ -6,8 +6,8 @@
 use ckg_conformance::{
     cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
     reachability::{
-        load_manifest, Fixture, PairAssessment, PairVerdict, ReachabilityBundle, Submission,
-        UnresolvedEntity,
+        load_manifest, Fixture, InvocationSiteCandidates, PairAssessment, PairVerdict,
+        ReachabilityBundle, Submission, UnresolvedEntity,
     },
     report::ToolInfo,
     witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
@@ -62,9 +62,89 @@ struct OracleBody {
 }
 
 #[derive(Debug, Deserialize)]
+struct OracleCallSite {
+    caller: String,
+    id: String,
+    file: String,
+    start: u32,
+}
+
+#[derive(Debug, Default, Deserialize)]
 struct OracleOutput {
     #[serde(default)]
     bodies: Vec<OracleBody>,
+    #[serde(default)]
+    call_sites: Vec<OracleCallSite>,
+}
+
+#[derive(Deserialize)]
+struct PairReply {
+    schema_version: u32,
+    from: String,
+    to: String,
+    assessment: PairVerdict,
+}
+
+fn decode_pair_reply(reply: Value, from: &str, to: &str) -> Result<PairVerdict, String> {
+    let reply: PairReply = serde_json::from_value(reply).map_err(|error| error.to_string())?;
+    if reply.schema_version != 1 || reply.from != from || reply.to != to {
+        return Err("reply schema or endpoints did not match the query".into());
+    }
+    Ok(reply.assessment)
+}
+
+#[derive(Deserialize)]
+struct InvocationReply {
+    schema_version: u32,
+    from: String,
+    at: u32,
+    available: bool,
+    targets: Vec<String>,
+    #[serde(default)]
+    structural_dispatch: bool,
+    #[serde(default)]
+    resolved_bindings: bool,
+}
+
+fn decode_invocation_reply(reply: Value, from: &str, at: u32) -> Result<Option<Vec<String>>, String> {
+    let reply = checked_invocation_reply(reply, from, at)?;
+    Ok(reply.available.then_some(reply.targets))
+}
+
+fn checked_invocation_reply(reply: Value, from: &str, at: u32) -> Result<InvocationReply, String> {
+    let reply: InvocationReply = serde_json::from_value(reply).map_err(|error| error.to_string())?;
+    if reply.schema_version != 1 || reply.from != from || reply.at != at
+        || (!reply.available
+            && (!reply.targets.is_empty() || reply.structural_dispatch || reply.resolved_bindings))
+    {
+        return Err("reply schema, caller, offset, or availability did not match the query".into());
+    }
+    Ok(reply)
+}
+
+/// Identify reads of formal bindings by operand identity. Two locals with the
+/// same source spelling can have different slots.
+fn formal_binding_reads(operands: &Value) -> BTreeSet<u64> {
+    let facts = |field: &str| operands[field].as_array().into_iter().flatten();
+    let formal_values: BTreeSet<_> = facts("formals")
+        .filter_map(|formal| formal["value"].as_u64())
+        .collect();
+    let formal_slots: BTreeSet<_> = facts("local_writes")
+        .filter(|write| {
+            write["value"]
+                .as_u64()
+                .is_some_and(|value| formal_values.contains(&value))
+        })
+        .filter_map(|write| write["slot"].as_u64())
+        .collect();
+    facts("local_uses")
+        .filter(|read| {
+            read["slot"]
+                .as_u64()
+                .is_some_and(|slot| formal_slots.contains(&slot))
+        })
+        .filter_map(|read| read["value"].as_u64())
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -251,20 +331,26 @@ fn list_entities(
         &["find", "--type", node_type, "--limit", "10000"],
         extra_env,
     )?;
-    let total = reply.get("total").and_then(Value::as_u64);
-    let returned = reply.get("returned").and_then(Value::as_u64);
-    if let (Some(t), Some(r)) = (total, returned) {
-        if r < t {
-            return Err(format!(
-                "adapter error: rgctl find --type {node_type} truncated ({r} of {t} returned)"
-            ));
-        }
+    parse_entity_inventory(reply, node_type)
+}
+
+fn parse_entity_inventory(reply: Value, node_type: &str) -> Result<Vec<EntityRow>, String> {
+    let malformed = || format!("adapter error: invalid rgctl find --type {node_type} inventory");
+    let total = reply.get("total").and_then(Value::as_u64).ok_or_else(malformed)?;
+    let returned = reply.get("returned").and_then(Value::as_u64).ok_or_else(malformed)?;
+    if reply.get("schema_version").and_then(Value::as_u64) != Some(2) || returned > total {
+        return Err(malformed());
     }
-    let rows = reply
-        .get("entities")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+    if returned < total {
+        return Err(format!(
+            "adapter error: rgctl find --type {node_type} truncated ({returned} of {total} returned)"
+        ));
+    }
+    let rows = match reply.get("entities") {
+        Some(Value::Array(rows)) if rows.len() as u64 == returned => rows.as_slice(),
+        None if returned == 0 => &[],
+        _ => return Err(malformed()),
+    };
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(id) = row.get("id").and_then(Value::as_str) else {
@@ -275,12 +361,12 @@ fn list_entities(
         let name = row
             .get("name")
             .and_then(Value::as_str)
-            .unwrap_or("")
+            .ok_or_else(malformed)?
             .to_string();
         let kind = row
             .get("type")
             .and_then(Value::as_str)
-            .unwrap_or(node_type)
+            .ok_or_else(malformed)?
             .to_ascii_lowercase();
         let file = row.get("file").and_then(Value::as_str).map(str::to_owned);
         let line = row.get("line").and_then(Value::as_u64).map(|v| v as usize);
@@ -305,10 +391,19 @@ fn list_entities(
     Ok(out)
 }
 
-fn path_matches_rel(entity_file: &str, oracle_rel: &str) -> bool {
-    let norm_entity = entity_file.replace('\\', "/");
-    let norm_rel = oracle_rel.replace('\\', "/");
-    norm_entity == norm_rel || norm_entity.ends_with(&format!("/{norm_rel}"))
+fn path_matches_rel(root: &Path, canonical_root: &Path, entity_file: &str, oracle_rel: &str) -> bool {
+    let entity_file = entity_file.replace('\\', "/");
+    let oracle_rel = oracle_rel.replace('\\', "/");
+    let entity_path = Path::new(&entity_file);
+    let relative = if entity_path.is_absolute() {
+        entity_path.strip_prefix(root).or_else(|_| entity_path.strip_prefix(canonical_root)).ok()
+    } else {
+        Some(entity_path)
+    };
+    relative.is_some_and(|relative| {
+        !relative.components().any(|part| matches!(part, std::path::Component::ParentDir))
+            && relative == Path::new(&oracle_rel)
+    })
 }
 
 enum AnchorResult {
@@ -318,6 +413,8 @@ enum AnchorResult {
 
 fn anchor_body(
     case_name: &str,
+    root: &Path,
+    canonical_root: &Path,
     body: &OracleBody,
     entities: &[EntityRow],
 ) -> Result<AnchorResult, String> {
@@ -329,7 +426,7 @@ fn anchor_body(
             let Some(file) = row.file.as_deref() else {
                 return false;
             };
-            if !path_matches_rel(file, &body.file) {
+            if !path_matches_rel(root, canonical_root, file, &body.file) {
                 return false;
             }
             let Some(start) = row.start_byte else {
@@ -374,6 +471,7 @@ fn anchor_body(
 
 fn anchor_all_bodies(
     case_name: &str,
+    root: &Path,
     labels: &[String],
     oracle: &OracleOutput,
     omitted_files: &BTreeSet<String>,
@@ -387,8 +485,10 @@ fn anchor_all_bodies(
         oracle_by_name.insert(b.name.as_str(), b);
     }
 
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut resolved_ids = BTreeMap::new();
     let mut resolved_bodies = Vec::new();
+    let mut assigned_ids = BTreeSet::new();
     let mut unresolved = Vec::new();
     for label in labels {
         let Some(&oracle_body) = oracle_by_name.get(label.as_str()) else {
@@ -396,8 +496,11 @@ fn anchor_all_bodies(
                 "adapter error: {case_name}: body label {label:?} not found in Go oracle"
             ));
         };
-        match anchor_body(case_name, oracle_body, entities)? {
+        match anchor_body(case_name, root, &canonical_root, oracle_body, entities)? {
             AnchorResult::Resolved(id) => {
+                if !assigned_ids.insert(id.clone()) {
+                    return Err(format!("adapter error: {case_name}: public body ID {id:?} was reused for {label:?}"));
+                }
                 resolved_ids.insert(label.clone(), id);
                 resolved_bodies.push(label.clone());
             }
@@ -461,6 +564,73 @@ fn stage_boundary(src: &Path, dst: &Path, case: &Fixture) -> Result<(), String> 
     copy_tree_filtered(src, src, dst, &omitted, selected.as_ref())
 }
 
+fn collect_invocation_sites(
+    binary: &Path,
+    cwd: &Path,
+    case: &Fixture,
+    oracle: &OracleOutput,
+    resolved_ids: &BTreeMap<String, String>,
+    extra_env: &BTreeMap<String, String>,
+) -> Result<Vec<InvocationSiteCandidates>, String> {
+    let oracle_sites: BTreeMap<_, _> = oracle
+        .call_sites
+        .iter()
+        .map(|site| ((site.caller.as_str(), site.id.as_str()), site))
+        .collect();
+    let mut names_by_id = BTreeMap::new();
+    for (name, id) in resolved_ids {
+        names_by_id.insert(id.as_str(), name.as_str());
+    }
+    let mut sites = Vec::new();
+    for (caller, call_site) in case.all_call_sites() {
+        let Some(id) = resolved_ids.get(&caller) else {
+            // The caller's unresolved identity is already recorded in the submission.
+            continue;
+        };
+        let anchor = oracle_sites
+            .get(&(caller.as_str(), call_site.as_str()))
+            .ok_or_else(|| {
+                format!("adapter error: Go oracle did not locate {caller}@{call_site}")
+            })?;
+        if !cwd.join(&anchor.file).is_file() {
+            return Err(format!(
+                "adapter error: {caller}@{call_site} is outside the staged boundary"
+            ));
+        }
+        let reply = invoke_rgctl(
+            binary,
+            cwd,
+            &[
+                "cpg",
+                "reachability",
+                "--from",
+                id,
+                "--at",
+                &anchor.start.to_string(),
+            ],
+            extra_env,
+        )?;
+        let Some(target_ids) = decode_invocation_reply(reply, id, anchor.start)
+            .map_err(|error| format!("adapter error: invalid invocation reply for {caller}@{call_site}: {error}"))?
+        else {
+            continue;
+        };
+        // A fixture submission only names bodies in its declared inventory.
+        let targets: BTreeSet<_> = target_ids
+            .iter()
+            .filter_map(|target| names_by_id.get(target.as_str()))
+            .copied()
+            .map(str::to_owned)
+            .collect();
+        sites.push(InvocationSiteCandidates {
+            caller,
+            call_site,
+            targets: targets.into_iter().collect(),
+        });
+    }
+    Ok(sites)
+}
+
 fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
     let corpus_root = root.join("corpora/reachability").join(language);
     let manifest = load_manifest(&corpus_root.join("expectations.json"))?;
@@ -489,7 +659,14 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
         invoke_rgctl(
             binary,
             tmp.path(),
-            &["discover", ".", "-l", language, "--with-cfg", "--with-operands"],
+            &[
+                "discover",
+                ".",
+                "-l",
+                language,
+                "--with-cfg",
+                "--with-operands",
+            ],
             &extra_env,
         )?;
 
@@ -497,7 +674,7 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
         entities.extend(list_entities(binary, tmp.path(), "variable", &extra_env)?);
 
         let (resolved_ids, resolved_bodies, unresolved_entities) =
-            anchor_all_bodies(name, &all_bodies, &oracle, &omitted, &entities)?;
+            anchor_all_bodies(name, tmp.path(), &all_bodies, &oracle, &omitted, &entities)?;
 
         let mut steps = BTreeSet::new();
         let mut pair_assessments = Vec::new();
@@ -517,19 +694,12 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
                 &["cpg", "reachability", "--from", c_id, "--to", t_id],
                 &extra_env,
             )?;
-            let verdict = match reply.get("assessment").and_then(Value::as_str) {
-                Some("candidate") => {
-                    steps.insert([caller.clone(), target.clone()]);
-                    PairVerdict::Candidate
-                }
-                Some("excluded") => PairVerdict::Excluded,
-                Some("unknown") => PairVerdict::Unknown,
-                other => {
-                    return Err(format!(
-                        "adapter error: {name}: unexpected reachability assessment {other:?} for {caller} -> {target}"
-                    ));
-                }
-            };
+            let verdict = decode_pair_reply(reply, c_id, t_id).map_err(|error| {
+                format!("adapter error: {name}: invalid reachability reply for {caller} -> {target}: {error}")
+            })?;
+            if verdict == PairVerdict::Candidate {
+                steps.insert([caller.clone(), target.clone()]);
+            }
             pair_assessments.push(PairAssessment {
                 from: caller.clone(),
                 to: target.clone(),
@@ -537,6 +707,8 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
             });
         }
 
+        let invocation_sites =
+            collect_invocation_sites(binary, tmp.path(), case, &oracle, &resolved_ids, &extra_env)?;
         cases_out.insert(
             name.clone(),
             Submission {
@@ -547,7 +719,7 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
                 candidate_steps: steps.into_iter().collect(),
                 complete_roots: Vec::new(),
                 pair_assessments,
-                invocation_sites: Vec::new(),
+                invocation_sites,
                 unresolved_entities,
                 adapter_errors: Vec::new(),
             },
@@ -569,6 +741,13 @@ fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String
 fn byte_offset_to_line(source: &[u8], offset: usize) -> usize {
     let end = offset.min(source.len());
     source[..end].iter().filter(|&&b| b == b'\n').count() + 1
+}
+
+fn exported_edge_kind(edge: &Value) -> Option<&str> {
+    edge.get("label")
+        .or_else(|| edge.get("kind"))
+        .or_else(|| edge.get("edge_type"))
+        .and_then(Value::as_str)
 }
 
 /// Project a block + statement CFG onto `@site` lines by contracting non-`@site`
@@ -704,7 +883,7 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
     invoke_rgctl(
         binary,
         tmp.path(),
-        &["discover", ".", "-l", language, "--with-cfg"],
+        &["discover", ".", "-l", language, "--with-cfg", "--with-operands"],
         &empty_env,
     )?;
 
@@ -877,6 +1056,18 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
         .keys()
         .map(|k| (k.clone(), EdgeBuckets::default()))
         .collect();
+    // Use graph relationships to select which callers need call-site queries.
+    // The CLI remains responsible for selecting the concrete targets at each site.
+    let contracts: BTreeSet<_> = export_edges
+        .iter()
+        .filter(|edge| {
+            exported_edge_kind(edge).is_some_and(|kind| kind.eq_ignore_ascii_case("Overrides"))
+        })
+        .filter_map(|edge| {
+            edge.get("to").or_else(|| edge.get("target")).and_then(Value::as_str)
+        })
+        .collect();
+    let mut dispatch_callers = BTreeSet::new();
 
     for edge in export_edges {
         let src_id = edge
@@ -891,13 +1082,10 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
             continue;
         };
         let props = edge.get("properties").unwrap_or(edge);
-        let kind = edge
-            .get("label")
-            .or_else(|| edge.get("kind"))
-            .or_else(|| edge.get("edge_type"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let kind = exported_edge_kind(edge).unwrap_or("").to_ascii_lowercase();
+        if matches!(kind.as_str(), "call" | "calls" | "call_edge") && contracts.contains(dst_id) {
+            dispatch_callers.insert(src_id);
+        }
         let var = props
             .get("variable")
             .or_else(|| props.get("var"))
@@ -947,6 +1135,17 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
         }
     }
 
+    let invocation_queries = if language == "go" {
+        let help = Command::new(binary)
+            .current_dir(tmp.path())
+            .args(["cpg", "reachability", "--help"])
+            .output()
+            .map_err(|error| format!("adapter error: checking invocation query support: {error}"))?;
+        help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--at")
+    } else {
+        false
+    };
+
     // Supplement L_proc CFG and PDG (data + control dep) via `rgctl inspect <fn> cfg|pdg`
     // because `cpg export` omits intra-procedural CFG NEXT and PDG control edges.
     for row in &fn_rows {
@@ -961,41 +1160,92 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
             .range(*start_line..=*end_line)
             .map(|(&ln, v)| (ln, v.clone()))
             .collect();
-        if fn_sites.len() < 2 {
+        if fn_sites.is_empty() || (!invocation_queries && fn_sites.len() < 2) {
             continue;
         }
         let line_arg = start_line.to_string();
-        if let Ok(cfg_json) = invoke_rgctl(
-            binary,
-            tmp.path(),
-            &[
-                "inspect",
-                "--file",
-                file_raw,
-                "--line",
-                &line_arg,
-                &row.name,
-                "cfg",
-            ],
-            &empty_env,
-        ) {
-            project_cfg_to_sites(&cfg_json, &fn_sites, &mut buckets);
+        let inspect = |layer| {
+            let value = invoke_rgctl(binary, tmp.path(),
+                &["inspect", "--file", file_raw, "--line", &line_arg, &row.name, layer],
+                &empty_env,
+            ).map_err(|error| format!("adapter error: inspect {} {layer}: {error}", row.name))?;
+            for field in ["nodes", "edges"] {
+                if !value.get(field).is_some_and(Value::is_array) {
+                    return Err(format!("adapter error: inspect {} {layer} missing '{field}' array", row.name));
+                }
+            }
+            Ok(value)
+        };
+        let cfg_json = inspect("cfg")?;
+        let operands = &cfg_json["operands"];
+        let has_nested_callable = operands["diagnostics"]
+            .as_array()
+            .is_some_and(|diagnostics| diagnostics.iter().any(|fact| fact["kind"] == "NestedCallable"));
+        let check_existing_dispatch =
+            dispatch_callers.contains(row.id.as_str()) || has_nested_callable;
+        let formal_reads = if invocation_queries {
+            formal_binding_reads(operands)
+        } else {
+            BTreeSet::new()
+        };
+        if invocation_queries && (check_existing_dispatch || !formal_reads.is_empty()) {
+            let source = file_bytes.get(file_name)
+                .ok_or_else(|| format!("adapter error: missing staged source for {file_name}"))?;
+            let calls = operands["calls"].as_array()
+                .ok_or_else(|| format!("adapter error: inspect {} missing CFG call operands", row.name))?;
+            for call in calls {
+                let invokes_formal = call["callee"]
+                    .as_u64()
+                    .is_some_and(|callee| formal_reads.contains(&callee));
+                if !check_existing_dispatch && !invokes_formal {
+                    continue;
+                }
+                let at = call.pointer("/span/start").and_then(Value::as_u64)
+                    .and_then(|offset| u32::try_from(offset).ok())
+                    .filter(|&offset| (offset as usize) < source.len())
+                    .ok_or_else(|| format!("adapter error: inspect {} returned an invalid call offset", row.name))?;
+                let line = byte_offset_to_line(source, at as usize);
+                let Some(source_sites) = fn_sites.get(&line) else {
+                    continue;
+                };
+                let reply = invoke_rgctl(
+                    binary,
+                    tmp.path(),
+                    &["cpg", "reachability", "--from", &row.id, "--at", &at.to_string()],
+                    &empty_env,
+                )?;
+                let reply = checked_invocation_reply(reply, &row.id, at)
+                    .map_err(|error| format!("adapter error: invalid invocation at {}:{line}: {error}", row.name))?;
+                // At a formal invocation the public result is a candidate set,
+                // which can include fallback targets under partial caller coverage.
+                if !reply.available
+                    || !(invokes_formal || reply.structural_dispatch || reply.resolved_bindings)
+                {
+                    continue;
+                }
+                for target in &reply.targets {
+                    let Some(target_sites) = node_decl_sites.get(target) else {
+                        continue;
+                    };
+                    for (contract, from) in source_sites {
+                        for (target_contract, to) in target_sites {
+                            if contract == target_contract && from != to {
+                                if let Some(bucket) = buckets.get_mut(contract) {
+                                    bucket.call.insert([from.clone(), to.clone()]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+        if fn_sites.len() < 2 {
+            continue;
+        }
+        project_cfg_to_sites(&cfg_json, &fn_sites, &mut buckets);
 
-        if let Ok(pdg_json) = invoke_rgctl(
-            binary,
-            tmp.path(),
-            &[
-                "inspect",
-                "--file",
-                file_raw,
-                "--line",
-                &line_arg,
-                &row.name,
-                "pdg",
-            ],
-            &empty_env,
-        ) {
+        {
+            let pdg_json = inspect("pdg")?;
             let mut node_line: BTreeMap<String, usize> = BTreeMap::new();
             if let Some(nodes) = pdg_json.get("nodes").and_then(Value::as_array) {
                 for n in nodes {
@@ -1034,7 +1284,16 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
                             };
                             match kind {
                                 "data" if !var.is_empty() => {
-                                    b.data_dep.insert([s1.clone(), s2.clone(), var.to_string()]);
+                                    // The PDG disambiguates shadowed bindings with a numeric
+                                    // suffix. Canonical edges use the source spelling and sites.
+                                    let name = var
+                                        .rsplit_once('#')
+                                        .filter(|(name, scope)| {
+                                            !name.is_empty() && !scope.is_empty()
+                                                && scope.bytes().all(|byte| byte.is_ascii_digit())
+                                        })
+                                        .map_or(var, |(name, _)| name);
+                                    b.data_dep.insert([s1.clone(), s2.clone(), name.to_owned()]);
                                 }
                                 "control" => {
                                     b.ctrl_dep.insert([s1.clone(), s2.clone()]);
@@ -1120,7 +1379,7 @@ fn run_witness(binary: &Path, root: &Path, language: &str) -> Result<String, Str
         entities.extend(list_entities(binary, tmp.path(), "variable", &empty_env)?);
 
         let (resolved_ids, resolved_bodies, unresolved_entities) =
-            anchor_all_bodies(name, &all_bodies, &oracle, &empty_omitted, &entities)?;
+            anchor_all_bodies(name, tmp.path(), &all_bodies, &oracle, &empty_omitted, &entities)?;
 
         let mut steps = BTreeSet::new();
         for [caller, callee] in &spec.observed_paths {
@@ -1134,16 +1393,11 @@ fn run_witness(binary: &Path, root: &Path, language: &str) -> Result<String, Str
                 &["cpg", "reachability", "--from", c_id, "--to", t_id],
                 &empty_env,
             )?;
-            match reply.get("assessment").and_then(Value::as_str) {
-                Some("candidate") => {
-                    steps.insert([caller.clone(), callee.clone()]);
-                }
-                Some("excluded") | Some("unknown") => {}
-                other => {
-                    return Err(format!(
-                        "adapter error: witness/{name}: unexpected assessment {other:?} for {caller} -> {callee}"
-                    ));
-                }
+            let verdict = decode_pair_reply(reply, c_id, t_id).map_err(|error| {
+                format!("adapter error: witness/{name}: invalid reply for {caller} -> {callee}: {error}")
+            })?;
+            if verdict == PairVerdict::Candidate {
+                steps.insert([caller.clone(), callee.clone()]);
             }
         }
 
@@ -1204,6 +1458,9 @@ fn run() -> Result<(), String> {
         i += 1;
     }
 
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("resolving corpus root {}: {error}", root.display()))?;
     let binary = resolve_rgctl(rgctl_bin.as_deref())?;
     let rendered = match track.as_str() {
         "cpg" => run_cpg(&binary, &root, &language)?,
@@ -1238,6 +1495,9 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod obligation_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1329,15 +1589,28 @@ mod tests {
                     literal: false,
                 },
             ],
+            ..Default::default()
         };
         let labels: Vec<String> = oracle.bodies.iter().map(|b| b.name.clone()).collect();
-        let (ids, bodies, unresolved) =
-            anchor_all_bodies("initializers", &labels, &oracle, &BTreeSet::new(), &entities)
-                .unwrap();
-        assert_eq!(ids.get("initialized").map(String::as_str), Some("id-init-var"));
+        let (ids, bodies, unresolved) = anchor_all_bodies(
+            "initializers",
+            Path::new("/tmp/x"),
+            &labels,
+            &oracle,
+            &BTreeSet::new(),
+            &entities,
+        )
+        .unwrap();
+        assert_eq!(
+            ids.get("initialized").map(String::as_str),
+            Some("id-init-var")
+        );
         assert_eq!(ids.get("init#1").map(String::as_str), Some("id-init-1"));
         assert_eq!(ids.get("init#2").map(String::as_str), Some("id-init-2"));
-        assert_eq!(ids.get("Invoke.func1").map(String::as_str), Some("id-closure"));
+        assert_eq!(
+            ids.get("Invoke.func1").map(String::as_str),
+            Some("id-closure")
+        );
         assert!(!bodies.contains(&"MissingInAnalyzer".to_string()));
         assert_eq!(unresolved.len(), 1);
         assert_eq!(unresolved[0].label, "MissingInAnalyzer");
@@ -1355,9 +1628,11 @@ mod tests {
                 initializer: false,
                 literal: false,
             }],
+            ..Default::default()
         };
         let err = anchor_all_bodies(
             "case",
+            Path::new("/tmp/x"),
             &["AbsentFromOracle".into()],
             &oracle,
             &BTreeSet::new(),
@@ -1388,6 +1663,7 @@ mod tests {
         ];
         let amb = anchor_all_bodies(
             "case",
+            Path::new("/tmp/x"),
             &["Dup".into()],
             &oracle,
             &BTreeSet::new(),
@@ -1398,7 +1674,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn write_mock_bin(dir: &Path, name: &str, body: &str) -> PathBuf {
+    pub(super) fn write_mock_bin(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
         fs::write(&path, body).unwrap();
         let mut perms = fs::metadata(&path).unwrap().permissions();
@@ -1412,11 +1688,16 @@ mod tests {
     fn cpg_track_passes_output_flag_and_validates_graphson_file() {
         let tmp = TempDir::new("ckg-mock-cpg").unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let cg01_src = fs::read_to_string(root.join("corpora/cpg/go/cg_01_direct_call.go")).unwrap();
+        let cg01_src =
+            fs::read_to_string(root.join("corpora/cpg/go/cg_01_direct_call.go")).unwrap();
         let call_start = cg01_src.find("func Cg01DirectCall").unwrap();
         let call_end = cg01_src.len();
         let tgt_start = cg01_src.find("func cg01Target").unwrap();
         let tgt_end = cg01_src.find("func cg01Decoy").unwrap();
+        let pdg_src =
+            fs::read_to_string(root.join("corpora/cpg/go/pdg_01_straight_line_def_use.go")).unwrap();
+        let pdg_start = pdg_src.find("func Pdg01StraightLineDefUse").unwrap();
+        let pdg_end = pdg_src.len();
         let log_file = tmp.path().join("invocations.log");
         let mock = write_mock_bin(
             tmp.path(),
@@ -1451,8 +1732,7 @@ case "$*" in
     {{"id": "fn-pdg:L11", "labels": ["Statement"], "properties": {{"line": 11, "function_id": "fn-pdg"}}}}
   ],
   "edges": [
-    {{"id": "e1", "edge_type": "Calls", "from": "fn-call", "to": "fn-tgt"}},
-    {{"id": "e2", "label": "DATA_FLOW", "from": "fn-pdg:L9", "to": "fn-pdg:L11", "properties": {{"variable": "x"}}}}
+    {{"id": "e1", "edge_type": "Calls", "from": "fn-call", "to": "fn-tgt"}}
   ]
 }}
 EOF
@@ -1461,17 +1741,20 @@ EOF
     ;;
   *"find --type function"*)
     cat <<'EOF'
-{{"schema_version":2,"returned":2,"total":2,"entities":[
+{{"schema_version":2,"returned":3,"total":3,"entities":[
   {{"id":"fn-call","name":"Cg01DirectCall","type":"function","file":"cg_01_direct_call.go","line":15,"start_byte":{call_start},"end_byte":{call_end}}},
-  {{"id":"fn-tgt","name":"cg01Target","type":"function","file":"cg_01_direct_call.go","line":7,"start_byte":{tgt_start},"end_byte":{tgt_end}}}
+  {{"id":"fn-tgt","name":"cg01Target","type":"function","file":"cg_01_direct_call.go","line":7,"start_byte":{tgt_start},"end_byte":{tgt_end}}},
+  {{"id":"fn-pdg","name":"Pdg01StraightLineDefUse","type":"function","file":"pdg_01_straight_line_def_use.go","line":8,"start_byte":{pdg_start},"end_byte":{pdg_end}}}
 ]}}
 EOF
     exit 0
     ;;
-  *"inspect"*)
-    echo '{{"nodes":[],"edges":[]}}'
-    exit 0
-    ;;
+  *"inspect"*" cfg")
+    echo '{{"nodes":[{{"id":"b","statements":[{{"line":9}},{{"line":11}}]}}],"edges":[]}}'
+    exit 0 ;;
+  *"inspect"*" pdg")
+    echo '{{"nodes":[{{"id":"def","line":9}},{{"id":"use","line":11}}],"edges":[{{"source":"def","target":"use","kind":"data","variable":"x"}},{{"source":"def","target":"use","kind":"control"}}]}}'
+    exit 0 ;;
 esac
 echo "unexpected args: $@" >&2
 exit 1
@@ -1483,13 +1766,31 @@ exit 1
         let rendered = run_cpg(&mock, root, "go").unwrap();
         let sub: CpgSubmission = serde_json::from_str(&rendered).unwrap();
         let cg01 = &sub.specs["CG-01_DIRECT_CALL"];
-        assert!(cg01.call.contains(&["call_site".into(), "target_decl".into()]));
+        assert!(cg01
+            .call
+            .contains(&["call_site".into(), "target_decl".into()]));
         let pdg01 = &sub.specs["PDG-01_STRAIGHT_LINE_DEF_USE"];
         assert!(pdg01
             .data_dep
             .contains(&["def_x".into(), "use_x".into(), "x".into()]));
+        assert!(pdg01.cfg.contains(&["def_x".into(), "use_x".into()]));
+        assert!(pdg01.ctrl_dep.contains(&["def_x".into(), "use_x".into()]));
         let log = fs::read_to_string(&log_file).unwrap();
         assert!(log.contains("export --export-format json --export-output "));
+
+        let script = fs::read_to_string(&mock).unwrap();
+        for (command, diagnostic) in [("exit 1", "failed"), ("echo '{}'; exit 0", "missing 'nodes' array")] {
+            let broken = script.replace(
+                r#"*"inspect"*" cfg")"#,
+                &format!(r#"*"inspect"*" cfg") {command} ;;
+  *"never matches"*)"#),
+            );
+            assert_ne!(broken, script);
+            let broken_mock = write_mock_bin(tmp.path(), "broken-inspect", &broken);
+            let error = run_cpg(&broken_mock, root, "go").unwrap_err();
+            assert!(error.contains("adapter error: inspect"), "{error}");
+            assert!(error.contains(diagnostic), "{error}");
+        }
     }
 
     #[cfg(unix)]
@@ -1503,15 +1804,25 @@ exit 1
         fs::copy(&src_oracle, root.join("toolchains/go/oracle/main.go")).unwrap();
         let case_dir = root.join("corpora/reachability/go/mixed");
         fs::create_dir_all(&case_dir).unwrap();
-        let go_src = "package main\nfunc Root() { Reachable() }\nfunc Reachable() {}\nfunc Closed() {}\nfunc Open() {}\nfunc main() { Root() }\n";
+        let go_src = "package main\nfunc Root() { Reachable() } // @call entry_call\nfunc Reachable() {}\nfunc Closed() {}\nfunc Open() {}\nfunc Missing() {}\nfunc main() { Root() }\n";
         fs::write(case_dir.join("main.go"), go_src).unwrap();
+        for file in ["selected_linux_amd64.go", "decoy.go", "omitted.go"] {
+            fs::write(case_dir.join(file), "package main\n").unwrap();
+        }
         fs::write(
             root.join("corpora/reachability/go/expectations.json"),
             r#"{
   "mixed": {
     "tier": "L2",
+    "cross_compile": {"goos": "linux", "goarch": "amd64"},
+    "cgo": false,
+    "selected_files": ["main.go", "selected_linux_amd64.go", "omitted.go"],
+    "omitted_files": ["omitted.go"],
     "witnesses": ["Reachable"],
-    "sites": [{"caller": "Root", "targets": ["Reachable"]}],
+    "sites": [
+      {"caller": "Root", "targets": ["Reachable"]},
+      {"caller": "Root", "kind": "invocation_site", "call_site": "entry_call", "targets": ["Reachable"]}
+    ],
     "forbidden_targets": [{"caller": "Root", "targets": ["Closed", "Open"]}],
     "excluded_targets": [{"caller": "Root", "targets": ["Closed"]}]
   }
@@ -1533,6 +1844,9 @@ echo "$@" >> "{log}"
 case "$*" in
   *--version*) echo "rgctl 0.99.0-mock"; exit 0 ;;
   *discover*)
+    test "$GOOS/$GOARCH/$CGO_ENABLED" = linux/amd64/0 || exit 3
+    test -f main.go && test -f selected_linux_amd64.go || exit 4
+    test ! -e omitted.go && test ! -e decoy.go || exit 5
     case "$*" in
       *--with-operands*) echo '{{"status":"ok"}}'; exit 0 ;;
       *) echo "missing --with-operands" >&2; exit 2 ;;
@@ -1553,6 +1867,8 @@ EOF
     echo '{{"schema_version":2,"returned":0,"total":0,"entities":[]}}'
     exit 0
     ;;
+  *"cpg reachability --from id-root --at {call_offset}"*)
+    echo '{{"schema_version":1,"from":"id-root","at":{call_offset},"available":true,"targets":["id-reach","outside-the-declared-body-inventory"]}}'; exit 0 ;;
   *"cpg reachability --from id-root --to id-reach"*)
     echo '{{"schema_version":1,"from":"id-root","to":"id-reach","assessment":"candidate"}}'; exit 0 ;;
   *"cpg reachability --from id-root --to id-closed"*)
@@ -1565,6 +1881,7 @@ exit 1
 "#,
                 log = log_file.display(),
                 off_root = off_root,
+                call_offset = go_src.find("Reachable()").unwrap(),
                 end_root = off_root + 27,
                 off_reach = off_reach,
                 end_reach = off_reach + 19,
@@ -1579,8 +1896,19 @@ exit 1
         let bundle: ReachabilityBundle = serde_json::from_str(&rendered).unwrap();
         let sub = &bundle.cases["mixed"];
         assert!(sub.complete_roots.is_empty());
+        assert_eq!(
+            sub.invocation_sites,
+            vec![InvocationSiteCandidates {
+                caller: "Root".into(),
+                call_site: "entry_call".into(),
+                targets: vec!["Reachable".into()]
+            }]
+        );
         let graph = sub.checked_graph("mixed").unwrap();
-        assert_eq!(sub.assess(&graph, "Root", "Reachable"), Assessment::Candidate);
+        assert_eq!(
+            sub.assess(&graph, "Root", "Reachable"),
+            Assessment::Candidate
+        );
         assert_eq!(
             sub.assess(&graph, "Root", "Closed"),
             Assessment::ExcludedUnderPremises
@@ -1588,5 +1916,57 @@ exit 1
         assert_eq!(sub.assess(&graph, "Root", "Open"), Assessment::Unknown);
         let log = fs::read_to_string(&log_file).unwrap();
         assert!(log.contains("--with-operands"));
+
+        let script = fs::read_to_string(&mock).unwrap();
+        let unavailable = script.replace(
+            r#""available":true,"targets":["id-reach","outside-the-declared-body-inventory"]"#,
+            r#""available":false,"targets":[]"#,
+        );
+        assert_ne!(unavailable, script);
+        let unavailable = write_mock_bin(tmp.path(), "unavailable-site", &unavailable);
+        let output = run_reachability(&unavailable, &root, "go").unwrap();
+        let bundle: ReachabilityBundle = serde_json::from_str(&output).unwrap();
+        assert!(bundle.cases["mixed"].invocation_sites.is_empty());
+
+        let witness_dir = root.join("corpora/witnesses/go");
+        fs::create_dir_all(&witness_dir).unwrap();
+        fs::write(
+            witness_dir.join("traces.json"),
+            r#"{
+  "mixed": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/mixed",
+    "observed_paths": [
+      ["Root", "Reachable"], ["Root", "Closed"], ["Root", "Open"], ["Root", "Missing"]
+    ]
+  }
+}"#,
+        )
+        .unwrap();
+        let witness_script = script.replace(
+            r#"    test "$GOOS/$GOARCH/$CGO_ENABLED" = linux/amd64/0 || exit 3
+    test -f main.go && test -f selected_linux_amd64.go || exit 4
+    test ! -e omitted.go && test ! -e decoy.go || exit 5
+"#,
+            "",
+        );
+        assert_ne!(witness_script, script);
+        let witness = write_mock_bin(tmp.path(), "mixed-witness", &witness_script);
+        let output = run_witness(&witness, &root, "go").unwrap();
+        let submission: WitnessSubmission = serde_json::from_str(&output).unwrap();
+        submission.validate().unwrap();
+        let suite = &submission.suites["mixed"];
+        assert_eq!(suite.candidate_steps, [["Root".to_owned(), "Reachable".to_owned()]]);
+        assert_eq!(suite.unresolved_entities.len(), 1);
+        assert_eq!(suite.unresolved_entities[0].label, "Missing");
+
+        let invalid_witness = witness_script.replace(
+            r#""to":"id-reach","assessment":"candidate""#,
+            r#""to":"id-closed","assessment":"candidate""#,
+        );
+        assert_ne!(invalid_witness, witness_script);
+        let invalid_witness = write_mock_bin(tmp.path(), "invalid-witness", &invalid_witness);
+        let error = run_witness(&invalid_witness, &root, "go").unwrap_err();
+        assert!(error.contains("witness/mixed: invalid reply for Root -> Reachable"), "{error}");
     }
 }

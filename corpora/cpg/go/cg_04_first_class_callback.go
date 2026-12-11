@@ -1,7 +1,7 @@
 // @contract CG-04_FIRST_CLASS_CALLBACK
 // @constructs function_value_call
 // @assert CALL_EDGE(call_site, target_fn)
-// @assert NO_CALL_EDGE(call_site, decoy_fn)
+// @assert NO_CALL_EDGE(target_fn, call_site)
 package cpgspec
 
 func cg04Target() int { // @site target_fn

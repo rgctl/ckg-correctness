@@ -206,7 +206,7 @@ description = "Interface/virtual dispatch resolves to conforming implementations
 tier = "L2"
 family = "call"
 archetypes = ["imperative_systems", "managed_oop", "dynamic_scripting", "functional_pattern"]
-description = "Higher-order function parameter invocation resolves to supplied callback and excludes unpassed decoys."
+description = "Higher-order function parameter invocation includes the supplied callback among its candidate targets."
 
 [contracts.CG-05_CLOSURE_CAPTURE]
 tier = "L2"

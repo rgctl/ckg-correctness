@@ -26,7 +26,9 @@ annotated `@call` invocation sites.
 - `invocation_sites` (optional) records candidate targets anchored to a specific
   `// @call <id>` invocation site within `caller`. Manifest assertions with
   `"kind": "invocation_site"` are evaluated strictly against `invocation_sites`
-  and cannot be satisfied by a transitive path in `candidate_steps`.
+  and cannot be satisfied by a transitive path in `candidate_steps`. A site entry
+  with an empty target list records an observed empty set. A missing site entry or
+  an unresolved target supplies no evidence for a forbidden-site control.
 - `unresolved_entities` (optional) explicitly lists manifest body labels that
   could not be resolved in the analyzer's graph (analyzer misses), keeping them
   distinct from `status: "adapter_error"` / `adapter_errors` (adapter/CLI failures).
