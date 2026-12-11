@@ -44,6 +44,7 @@ This inventory maps every Go reachability proof obligation (`GO-I`, `GO-F`, `GO-
 | GO-I | `unnamed_composite_supplies_promoted_bodies` (`review_structural/anon-pair`) | `anon_pair` | `Invoke -> A.M`; forbidden `Invoke -> B.N`, `A.M -> Invoke` | Added |
 | GO-I | `named_methodless_contracts_include_concrete_types` (`review_structural/empty`) | `empty_interface` | `Invoke -> W.M`; forbidden `W.M -> Invoke` | Added |
 | GO-I | `named_methodless_contracts_include_concrete_types` (`review_structural/empty-embedding`) | `empty_embedding` | `Invoke -> W.M`; forbidden `W.M -> Invoke` | Added |
+| GO-I | An embedded `any` resolves to a package declaration in another file | `shadowed_any_embedding` | The compiler oracle requires `Worker` as the only conformer of both interfaces. `Invoke@run` must include `Worker.Run`, and the direct `main@invoke` site must report `Invoke` without treating `Worker.Run` as a direct callee. | Added |
 | GO-I | `shadowed_local_receiver` (`review_structural/localshadow`) | `local_shadow` | `Invoke -> A.M`; forbidden `Invoke -> B.N`, `A.M -> Invoke` | Added |
 | GO-I | `alias_equivalent_signature` (`witnesses/interface`) | `alias_signature` | `Invoke -> Contract.M` (`Worker.M`); forbidden `Worker.M -> Invoke` | Added |
 | GO-I | `alias_contract_stays_visible_across_a_dot_import` | `dot_import_alias` | `Invoke -> api.Contract.M` (`Worker.M`); forbidden `Worker.M -> Invoke` | Added |

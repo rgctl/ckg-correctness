@@ -70,10 +70,17 @@ Method selections for generic receivers map to their source declaration. The
 manifest pins instance-level receiver sets where distinct instantiations share
 that declaration. [Go type checker selections](https://pkg.go.dev/go/types#Selection.Index).
 
+Resolve an embedded interface name in the selected build before classifying
+its method set. The predeclared `any` contributes no methods. A package-level
+declaration named `any` can be visible from another file and contributes its
+actual method set. For example, if it requires `Run()`, the embedding also
+requires `Run()`. A concrete `Run(int)` does not implement that contract.
+The compiler oracle checks the conformers, and the conformance case requires
+the selected body at the call. [Go scope rules](https://go.dev/ref/spec#Declarations_and_scope)
+
 ## GO-F and GO-B. Callable values in empty interfaces
 
 The predeclared `any` denotes the same empty interface as `interface{}`.
-Resolve the identifier in its Go scope before applying that equivalence.
 A function stored in either spelling retains its dynamic type and value.
 Passing or storing the interface value creates no invocation of the function.
 When a successful type assertion recovers the function and the caller invokes

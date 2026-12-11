@@ -631,6 +631,19 @@
     "sites": [{"caller": "Invoke", "rule": "GO-I", "targets": ["W.M"]}],
     "forbidden_targets": [{"caller": "W.M", "targets": ["Invoke"]}]
   },
+  "shadowed_any_embedding": {
+    "tier": "L2",
+    "witnesses": ["Worker.Run"],
+    "contracts": {"Contract.Run": ["Worker.Run"], "any.Run": ["Worker.Run"]},
+    "conformers": {"Contract": ["Worker"], "any": ["Worker"]},
+    "sites": [
+      {"caller": "main", "rule": "S2", "kind": "invocation_site", "call_site": "invoke", "targets": ["Invoke"]},
+      {"caller": "Invoke", "rule": "GO-I", "kind": "invocation_site", "call_site": "run", "contract": "Contract.Run"}
+    ],
+    "forbidden_targets": [
+      {"caller": "main", "kind": "invocation_site", "call_site": "invoke", "targets": ["Worker.Run"]}
+    ]
+  },
   "local_shadow": {
     "tier": "L2",
     "witnesses": ["A.M"],
