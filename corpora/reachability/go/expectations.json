@@ -70,6 +70,18 @@
       {"caller": "SupplyOnly", "kind": "invocation_site", "call_site": "store_interface", "targets": ["InterfaceHandler"]}
     ]
   },
+  "empty_interface_storage": {
+    "tier": "L2",
+    "witnesses": ["Handler"],
+    "sites": [
+      {"caller": "Invoke", "rule": "S2", "kind": "invocation_site", "call_site": "store", "targets": ["Store"]},
+      {"caller": "Invoke", "rule": "GO-F", "targets": ["Handler"]},
+      {"caller": "Invoke", "rule": "GO-F", "kind": "invocation_site", "call_site": "invoke", "targets": ["Handler"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "Invoke", "kind": "invocation_site", "call_site": "store", "targets": ["Handler"]}
+    ]
+  },
   "empty_interface_supplier": {
     "tier": "L3",
     "omitted_files": ["supplier.go"],

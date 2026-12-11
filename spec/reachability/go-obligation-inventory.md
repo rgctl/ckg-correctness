@@ -66,6 +66,7 @@ This inventory maps every Go reachability proof obligation (`GO-I`, `GO-F`, `GO-
 | --- | --- | --- | --- | --- |
 | GO-F | `callback` | `callback` | `Invoke -> Target`; forbidden `Target -> Invoke` | Covered |
 | S2 / GO-F | Empty-interface storage and assertion | `empty_interface_callable` | Both store sites include their direct callee and forbid invocation of the stored handler there. For both predeclared `any` and `interface{}`, require a path from the caller to the recovered handler and inclusion at the `f()` site. | Added |
+| S2 / GO-F | Callable reloaded from empty-interface storage | `empty_interface_storage` | `Invoke` stores `Handler`, reloads it, and invokes it after a type assertion. Require a path to `Handler` and inclusion at `Invoke@invoke`. At `Invoke@store`, require `Store` and forbid a direct call to `Handler`. | Added |
 | GO-F | `callable_storage` | `callable_storage` | `Dispatch -> Make.func1 -> Worker.Run`; forbidden `Worker.Run -> Dispatch, Make` | Covered |
 | GO-F | `function_value_received_from_a_channel` (`function_transfers`) | `function_transfers` | `ThroughField -> FieldTarget`, `Receive -> ChannelTarget`, `Rebind -> Rebind.func1 -> Before, After` | Covered |
 | GO-F | `procedural_address_taken_in_capture_invalidates_outer_definition` (`capture_pointer`) | `capture_pointer` | `Invoke -> B` (path + `@call invoke_f`); forbidden `B -> Invoke`, `A -> B`, `Invoke@invoke_f -> Invoke` | Covered + Site |
