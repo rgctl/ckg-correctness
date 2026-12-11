@@ -64,6 +64,7 @@ This inventory maps every Go reachability proof obligation (`GO-I`, `GO-F`, `GO-
 | Obligation | Legacy Regression / Fixture | Replacement Case | Replacement Assertion | Status |
 | --- | --- | --- | --- | --- |
 | GO-F | `callback` | `callback` | `Invoke -> Target`; forbidden `Target -> Invoke` | Covered |
+| S2 / GO-F | Empty-interface storage and assertion | `empty_interface_callable` | Both store sites include their direct callee and forbid invocation of the stored handler there. Both `f()` sites include the handler recovered by the assertion, for predeclared `any` and `interface{}`. | Added |
 | GO-F | `callable_storage` | `callable_storage` | `Dispatch -> Make.func1 -> Worker.Run`; forbidden `Worker.Run -> Dispatch, Make` | Covered |
 | GO-F | `function_value_received_from_a_channel` (`function_transfers`) | `function_transfers` | `ThroughField -> FieldTarget`, `Receive -> ChannelTarget`, `Rebind -> Rebind.func1 -> Before, After` | Covered |
 | GO-F | `procedural_address_taken_in_capture_invalidates_outer_definition` (`capture_pointer`) | `capture_pointer` | `Invoke -> B` (path + `@call invoke_f`); forbidden `B -> Invoke`, `A -> B`, `Invoke@invoke_f -> Invoke` | Covered + Site |
@@ -132,6 +133,7 @@ This inventory maps every Go reachability proof obligation (`GO-I`, `GO-F`, `GO-
 | Obligation | Legacy Regression / Fixture | Replacement Case | Replacement Assertion | Status |
 | --- | --- | --- | --- | --- |
 | GO-B | `external_callback` & `included_dependency` | `external_callback`, `included_dependency` | `dependency.go` omitted vs included; `Invoke -> ReturnedTarget` | Covered |
+| S2 / GO-B | Callable boxed by an omitted supplier | `empty_interface_supplier` | With `supplier.go` omitted, both included `f()` sites and their caller-to-handler paths include the witnessed targets. The direct entry calls must include their respective callees and must not report the handlers as direct targets. | Added |
 | GO-B | `local_dispatch_on_an_externally_supplied_interface` (`returned_interface`) | `returned_interface` | `supplier.go` omitted; `InvokeReturned -> Task.Run` (`NilTask.Run`) | Covered |
 | GO-B | `procedural_reflection_call_can_be_supplied_by_omitted_caller` (`reflect_external`) | `reflect_external` | `driver.go` omitted; `Invoke -> Target` | Covered |
 | GO-B | `included_interface_invocations_survive_omitted_type_evidence` (`boundary-alias-identity`) | `boundary_alias_identity` | `omitted.go` omitted; `Invoke -> I.M` (`W.M`) | Added |

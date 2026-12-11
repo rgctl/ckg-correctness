@@ -70,6 +70,25 @@ Method selections for generic receivers map to their source declaration. The
 manifest pins instance-level receiver sets where distinct instantiations share
 that declaration. [Go type checker selections](https://pkg.go.dev/go/types#Selection.Index).
 
+## GO-F and GO-B. Callable values in empty interfaces
+
+The predeclared `any` denotes the same empty interface as `interface{}`.
+Resolve the identifier in its Go scope before applying that equivalence.
+A function stored in either spelling retains its dynamic type and value.
+Passing or storing the interface value creates no invocation of the function.
+When a successful type assertion recovers the function and the caller invokes
+it, include every callable body that the interface value can supply at that
+invocation. See the Go rules for [predeclared identifiers](https://go.dev/ref/spec#Predeclared_identifiers)
+and [type assertions](https://go.dev/ref/spec#Type_assertions).
+
+The invocation still belongs to the included caller when an omitted supplier
+returns the interface value. Include the in-boundary callable bodies that the
+omitted supplier can provide. A missing candidate supplies grounds for exclusion
+only when the applicable invocation and boundary obligations are established.
+The omitted-supplier case requires positive candidates for the targets the
+native fixture actually invokes. It leaves the rest of the indirect candidate
+set open.
+
 ## Obligations
 
 | ID | Proof premise | Required inclusion |

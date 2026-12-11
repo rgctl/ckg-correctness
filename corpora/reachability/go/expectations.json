@@ -54,6 +54,37 @@
     "sites": [{"caller": "Invoke", "rule": "GO-F", "targets": ["Target"]}],
     "forbidden_targets": [{"caller": "Target", "targets": ["Invoke"]}]
   },
+  "empty_interface_callable": {
+    "tier": "L2",
+    "witnesses": ["AnyHandler", "InterfaceHandler"],
+    "sites": [
+      {"caller": "SupplyOnly", "rule": "S2", "kind": "invocation_site", "call_site": "store_any", "targets": ["StoreAny"]},
+      {"caller": "SupplyOnly", "rule": "S2", "kind": "invocation_site", "call_site": "store_interface", "targets": ["StoreInterface"]},
+      {"caller": "InvokeAny", "rule": "GO-F", "kind": "invocation_site", "call_site": "invoke_any", "targets": ["AnyHandler"]},
+      {"caller": "InvokeInterface", "rule": "GO-F", "kind": "invocation_site", "call_site": "invoke_interface", "targets": ["InterfaceHandler"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "SupplyOnly", "kind": "invocation_site", "call_site": "store_any", "targets": ["AnyHandler"]},
+      {"caller": "SupplyOnly", "kind": "invocation_site", "call_site": "store_interface", "targets": ["InterfaceHandler"]}
+    ]
+  },
+  "empty_interface_supplier": {
+    "tier": "L3",
+    "omitted_files": ["supplier.go"],
+    "witnesses": ["AnyHandler", "InterfaceHandler"],
+    "sites": [
+      {"caller": "main", "rule": "S2", "kind": "invocation_site", "call_site": "start_any", "targets": ["InvokeAny"]},
+      {"caller": "main", "rule": "S2", "kind": "invocation_site", "call_site": "start_interface", "targets": ["InvokeInterface"]},
+      {"caller": "InvokeAny", "rule": "GO-B", "targets": ["AnyHandler"]},
+      {"caller": "InvokeAny", "rule": "GO-B", "kind": "invocation_site", "call_site": "invoke_any", "targets": ["AnyHandler"]},
+      {"caller": "InvokeInterface", "rule": "GO-B", "targets": ["InterfaceHandler"]},
+      {"caller": "InvokeInterface", "rule": "GO-B", "kind": "invocation_site", "call_site": "invoke_interface", "targets": ["InterfaceHandler"]}
+    ],
+    "forbidden_targets": [
+      {"caller": "main", "kind": "invocation_site", "call_site": "start_any", "targets": ["AnyHandler"]},
+      {"caller": "main", "kind": "invocation_site", "call_site": "start_interface", "targets": ["InterfaceHandler"]}
+    ]
+  },
   "reflection": {
     "tier": "L3",
     "witnesses": ["SQLStore.Save"],
