@@ -60,7 +60,9 @@
     "sites": [
       {"caller": "SupplyOnly", "rule": "S2", "kind": "invocation_site", "call_site": "store_any", "targets": ["StoreAny"]},
       {"caller": "SupplyOnly", "rule": "S2", "kind": "invocation_site", "call_site": "store_interface", "targets": ["StoreInterface"]},
+      {"caller": "InvokeAny", "rule": "GO-F", "targets": ["AnyHandler"]},
       {"caller": "InvokeAny", "rule": "GO-F", "kind": "invocation_site", "call_site": "invoke_any", "targets": ["AnyHandler"]},
+      {"caller": "InvokeInterface", "rule": "GO-F", "targets": ["InterfaceHandler"]},
       {"caller": "InvokeInterface", "rule": "GO-F", "kind": "invocation_site", "call_site": "invoke_interface", "targets": ["InterfaceHandler"]}
     ],
     "forbidden_targets": [
@@ -638,6 +640,7 @@
     "conformers": {"Contract": ["Worker"], "any": ["Worker"]},
     "sites": [
       {"caller": "main", "rule": "S2", "kind": "invocation_site", "call_site": "invoke", "targets": ["Invoke"]},
+      {"caller": "Invoke", "rule": "GO-I", "contract": "Contract.Run"},
       {"caller": "Invoke", "rule": "GO-I", "kind": "invocation_site", "call_site": "run", "contract": "Contract.Run"}
     ],
     "forbidden_targets": [
