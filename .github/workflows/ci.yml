@@ -29,10 +29,10 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Enforce tool-agnostic isolation in runner/, spec/, and toolchains/
+      - name: Enforce tool-agnostic isolation across runner/, spec/, toolchains/, and adapters/
         run: |
-          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/; then
-            echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, or toolchains/"
+          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/; then
+            echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, toolchains/, or adapters/"
             exit 1
           fi
 
@@ -120,10 +120,3 @@ jobs:
         run: |
           docker build -f toolchains/go/Containerfile -t ckg-go-validator:ci .
           docker run --rm -v "$PWD:/workspace:ro" ckg-go-validator:ci
-
-  rgctl-adapter-integration:
-    name: Exercise rgctl-adapter against latest released rgctl binary
-    uses: ./.github/workflows/evaluate-adapter.yml
-    with:
-      adapter: rgctl-adapter
-      conformance_ref: ${{ github.sha }}
