@@ -81,6 +81,27 @@ cargo run --locked --bin ckg-conformance -- report --merge \
   --format markdown
 ```
 
+## External Adapter SPI (TOML-Loaded Adapters)
+
+Any external analyzer adapter (hosted in its own public or internal repository) can be loaded via a minimal `.adapter.toml` config following [spec/adapter-spi.md](spec/adapter-spi.md):
+
+```sh
+# Validate adapter TOML config and executable
+cargo run --locked --bin ckg-conformance -- adapter check path/to/tool.adapter.toml
+
+# Run all declared tracks and emit per-track + merged scorecards
+cargo run --locked --bin ckg-conformance -- adapter run path/to/tool.adapter.toml \
+  --language go --out-dir /tmp/scorecards/tool
+
+# Compare multiple adapters side-by-side (including per-family CPG breakdown)
+cargo run --locked --bin ckg-conformance -- report --compare \
+  /tmp/scorecards/tool_a/cpg.scorecard.json \
+  /tmp/scorecards/tool_b/cpg.scorecard.json \
+  --format markdown
+```
+
+External Rust adapters may optionally depend on the `ckg_conformance` crate and implement `ckg_conformance::spi::AnalyzerProvider`.
+
 ## Evaluate `rgctl` as a Black Box
 
 Point `RGCTL_BIN` at a built `rgctl` binary and pipe `rgctl-adapter` output into `ckg-conformance`:

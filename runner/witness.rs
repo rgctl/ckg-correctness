@@ -231,6 +231,7 @@ pub fn evaluate_witness(
         tool: submission.tool.clone(),
         overall: overall.metrics(),
         by_tier,
+        by_family: BTreeMap::new(),
         items,
     })
 }

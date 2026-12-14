@@ -1,81 +1,36 @@
 //! Black-box rgctl CLI adapter for ckg-correctness (#293).
 //!
 //! Strictly isolated: this binary is the ONLY file in ckg-correctness aware of the
-//! `rgctl` CLI. It invokes `RGCTL_BIN` as an external subprocess and translates its
-//! JSON output into versioned conformance submissions evaluated by `ckg-conformance`.
+//! `rgctl` CLI. It implements `ckg_conformance::spi::AnalyzerProvider`, invoking
+//! `RGCTL_BIN` as an external subprocess and delegating workspace staging, oracle
+//! anchoring, `@site` projection, and JSON emission to `ckg_conformance::spi`.
 use ckg_conformance::{
-    cpg::{load_language_specs, CpgSubmission, SiteLoc, SpecGraph},
-    reachability::{
-        load_manifest, Fixture, InvocationSiteCandidates, PairAssessment, PairVerdict,
-        ReachabilityBundle, Submission, UnresolvedEntity,
-    },
+    cpg::ParsedSpec,
+    reachability::PairVerdict,
     report::ToolInfo,
-    witness::{load_witness_manifest, WitnessSubmission, WitnessSuiteGraph},
+    spi::{
+        self, AnalysisContext, AnalyzerEntity, AnalyzerProvider, BoundaryAnalysis, Capabilities,
+        CoordinatePrecision, EdgeFamily, EntityKind, OracleCallSite, PairQuerySession,
+        RawBlockCfg, RawCfgBlock, RawCpgOutput, RawEdge, RawNode, ReachabilityModel,
+    },
+};
+#[cfg(test)]
+use ckg_conformance::{
+    cpg::CpgSubmission,
+    reachability::{
+        Fixture, InvocationSiteCandidates, ReachabilityBundle, Submission, UnresolvedEntity,
+    },
+    spi::{copy_tree_filtered, stage_boundary, OracleBody, OracleOutput, TempDir},
+    witness::WitnessSubmission,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    sync::atomic::{AtomicU64, Ordering},
 };
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(prefix: &str) -> Result<Self, String> {
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = env::temp_dir().join(format!("{prefix}-{}-{seq}", std::process::id()));
-        if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
-        }
-        fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-        Ok(Self(dir))
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct OracleBody {
-    name: String,
-    file: String,
-    start: usize,
-    #[serde(default)]
-    line: usize,
-    #[serde(default)]
-    initializer: bool,
-    #[serde(default)]
-    literal: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct OracleCallSite {
-    caller: String,
-    id: String,
-    file: String,
-    start: u32,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct OracleOutput {
-    #[serde(default)]
-    bodies: Vec<OracleBody>,
-    #[serde(default)]
-    call_sites: Vec<OracleCallSite>,
-}
 
 #[derive(Deserialize)]
 struct PairReply {
@@ -106,14 +61,21 @@ struct InvocationReply {
     resolved_bindings: bool,
 }
 
-fn decode_invocation_reply(reply: Value, from: &str, at: u32) -> Result<Option<Vec<String>>, String> {
+fn decode_invocation_reply(
+    reply: Value,
+    from: &str,
+    at: u32,
+) -> Result<Option<Vec<String>>, String> {
     let reply = checked_invocation_reply(reply, from, at)?;
     Ok(reply.available.then_some(reply.targets))
 }
 
 fn checked_invocation_reply(reply: Value, from: &str, at: u32) -> Result<InvocationReply, String> {
-    let reply: InvocationReply = serde_json::from_value(reply).map_err(|error| error.to_string())?;
-    if reply.schema_version != 1 || reply.from != from || reply.at != at
+    let reply: InvocationReply =
+        serde_json::from_value(reply).map_err(|error| error.to_string())?;
+    if reply.schema_version != 1
+        || reply.from != from
+        || reply.at != at
         || (!reply.available
             && (!reply.targets.is_empty() || reply.structural_dispatch || reply.resolved_bindings))
     {
@@ -156,6 +118,26 @@ struct EntityRow {
     line: Option<usize>,
     start_byte: Option<usize>,
     end_byte: Option<usize>,
+}
+
+impl EntityRow {
+    fn into_analyzer_entity(self) -> AnalyzerEntity {
+        let kind = match self.node_type.as_str() {
+            "function" => EntityKind::Function,
+            "variable" => EntityKind::Variable,
+            _ => EntityKind::Other,
+        };
+        AnalyzerEntity {
+            id: self.id,
+            name: self.name,
+            kind,
+            file: self.file,
+            line: self.line,
+            end_line: None,
+            start_byte: self.start_byte,
+            end_byte: self.end_byte,
+        }
+    }
 }
 
 fn resolve_rgctl(explicit: Option<&str>) -> Result<PathBuf, String> {
@@ -243,82 +225,6 @@ fn invoke_rgctl_raw(
         .map_err(|e| format!("decoding rgctl {args:?} stdout: {e}"))
 }
 
-fn build_go_oracle(root: &Path, tmp: &Path) -> Result<PathBuf, String> {
-    let oracle_src = root.join("toolchains/go/oracle/main.go");
-    if !oracle_src.is_file() {
-        return Err(format!("Go oracle source not found at {}", oracle_src.display()));
-    }
-    let oracle_bin = tmp.join("go-oracle");
-    let mut cmd = Command::new("go");
-    cmd.args([
-        "build",
-        "-o",
-        &oracle_bin.to_string_lossy(),
-        &oracle_src.to_string_lossy(),
-    ])
-    .current_dir(root)
-    .env("GOFLAGS", "")
-    .env("GOWORK", "off")
-    .env("GOPROXY", "off")
-    .env("GOSUMDB", "off")
-    .env("GOTOOLCHAIN", "local")
-    .env("GOENV", "off");
-    let out = cmd.output().map_err(|e| format!("building Go oracle: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "building Go oracle failed ({}):\n{}\n{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        ));
-    }
-    Ok(oracle_bin)
-}
-
-fn run_go_oracle(
-    oracle_bin: &Path,
-    src_dir: &Path,
-    build_tags: &str,
-    extra_env: &BTreeMap<String, String>,
-) -> Result<OracleOutput, String> {
-    let mut cmd = Command::new(oracle_bin);
-    cmd.arg(src_dir)
-        .arg(build_tags)
-        .current_dir(src_dir)
-        .env("GOFLAGS", "")
-        .env("GOWORK", "off")
-        .env("GOPROXY", "off")
-        .env("GOSUMDB", "off")
-        .env("GOTOOLCHAIN", "local")
-        .env("GOENV", "off")
-        .env(
-            "GO111MODULE",
-            if src_dir.join("go.mod").exists() {
-                "on"
-            } else {
-                "off"
-            },
-        );
-    for key in ["GOOS", "GOARCH", "CGO_ENABLED"] {
-        cmd.env_remove(key);
-    }
-    cmd.envs(extra_env);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("running Go oracle in {}: {e}", src_dir.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "Go oracle failed in {} ({}):\n{}\n{}",
-            src_dir.display(),
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        ));
-    }
-    serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("parsing Go oracle JSON for {}: {e}", src_dir.display()))
-}
-
 fn list_entities(
     binary: &Path,
     cwd: &Path,
@@ -337,7 +243,10 @@ fn list_entities(
 fn parse_entity_inventory(reply: Value, node_type: &str) -> Result<Vec<EntityRow>, String> {
     let malformed = || format!("adapter error: invalid rgctl find --type {node_type} inventory");
     let total = reply.get("total").and_then(Value::as_u64).ok_or_else(malformed)?;
-    let returned = reply.get("returned").and_then(Value::as_u64).ok_or_else(malformed)?;
+    let returned = reply
+        .get("returned")
+        .and_then(Value::as_u64)
+        .ok_or_else(malformed)?;
     if reply.get("schema_version").and_then(Value::as_u64) != Some(2) || returned > total {
         return Err(malformed());
     }
@@ -391,358 +300,6 @@ fn parse_entity_inventory(reply: Value, node_type: &str) -> Result<Vec<EntityRow
     Ok(out)
 }
 
-fn path_matches_rel(root: &Path, canonical_root: &Path, entity_file: &str, oracle_rel: &str) -> bool {
-    let entity_file = entity_file.replace('\\', "/");
-    let oracle_rel = oracle_rel.replace('\\', "/");
-    let entity_path = Path::new(&entity_file);
-    let relative = if entity_path.is_absolute() {
-        entity_path.strip_prefix(root).or_else(|_| entity_path.strip_prefix(canonical_root)).ok()
-    } else {
-        Some(entity_path)
-    };
-    relative.is_some_and(|relative| {
-        !relative.components().any(|part| matches!(part, std::path::Component::ParentDir))
-            && relative == Path::new(&oracle_rel)
-    })
-}
-
-enum AnchorResult {
-    Resolved(String),
-    Unresolved(UnresolvedEntity),
-}
-
-fn anchor_body(
-    case_name: &str,
-    root: &Path,
-    canonical_root: &Path,
-    body: &OracleBody,
-    entities: &[EntityRow],
-) -> Result<AnchorResult, String> {
-    let leaf = body.name.rsplit('.').next().unwrap_or(&body.name);
-    let leaf_no_hash = leaf.split('#').next().unwrap_or(leaf);
-    let matches: Vec<&EntityRow> = entities
-        .iter()
-        .filter(|row| {
-            let Some(file) = row.file.as_deref() else {
-                return false;
-            };
-            if !path_matches_rel(root, canonical_root, file, &body.file) {
-                return false;
-            }
-            let Some(start) = row.start_byte else {
-                return false;
-            };
-            if body.initializer {
-                let var_match = row.node_type == "variable"
-                    && row.name == leaf_no_hash
-                    && start <= body.start
-                    && row.end_byte.is_some_and(|end| body.start < end);
-                let fn_match = row.node_type == "function" && start == body.start;
-                return var_match || fn_match;
-            }
-            if row.node_type != "function" || start != body.start {
-                return false;
-            }
-            if body.literal {
-                return true;
-            }
-            row.name == leaf_no_hash
-        })
-        .collect();
-
-    match matches.as_slice() {
-        [only] => Ok(AnchorResult::Resolved(only.id.clone())),
-        [] => Ok(AnchorResult::Unresolved(UnresolvedEntity {
-            label: body.name.clone(),
-            file: Some(body.file.clone()),
-            start: Some(body.start),
-            line: (body.line > 0).then_some(body.line),
-            reason: "not_found_in_analyzer".into(),
-        })),
-        many => {
-            let ids: Vec<&str> = many.iter().map(|r| r.id.as_str()).collect();
-            Err(format!(
-                "adapter error: {case_name}: ambiguous coordinate anchor for {:?} at {}:{} (byte {}): matched {} entities {:?}",
-                body.name, body.file, body.line, body.start, many.len(), ids
-            ))
-        }
-    }
-}
-
-fn anchor_all_bodies(
-    case_name: &str,
-    root: &Path,
-    labels: &[String],
-    oracle: &OracleOutput,
-    omitted_files: &BTreeSet<String>,
-    entities: &[EntityRow],
-) -> Result<(BTreeMap<String, String>, Vec<String>, Vec<UnresolvedEntity>), String> {
-    let mut oracle_by_name: BTreeMap<&str, &OracleBody> = BTreeMap::new();
-    for b in &oracle.bodies {
-        if omitted_files.contains(&b.file) {
-            continue;
-        }
-        oracle_by_name.insert(b.name.as_str(), b);
-    }
-
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let mut resolved_ids = BTreeMap::new();
-    let mut resolved_bodies = Vec::new();
-    let mut assigned_ids = BTreeSet::new();
-    let mut unresolved = Vec::new();
-    for label in labels {
-        let Some(&oracle_body) = oracle_by_name.get(label.as_str()) else {
-            return Err(format!(
-                "adapter error: {case_name}: body label {label:?} not found in Go oracle"
-            ));
-        };
-        match anchor_body(case_name, root, &canonical_root, oracle_body, entities)? {
-            AnchorResult::Resolved(id) => {
-                if !assigned_ids.insert(id.clone()) {
-                    return Err(format!("adapter error: {case_name}: public body ID {id:?} was reused for {label:?}"));
-                }
-                resolved_ids.insert(label.clone(), id);
-                resolved_bodies.push(label.clone());
-            }
-            AnchorResult::Unresolved(miss) => {
-                eprintln!(
-                    "unresolved entity in {case_name}: {} ({}:{} byte {}) — {}",
-                    miss.label,
-                    miss.file.as_deref().unwrap_or("?"),
-                    miss.line.unwrap_or(0),
-                    miss.start.unwrap_or(0),
-                    miss.reason
-                );
-                unresolved.push(miss);
-            }
-        }
-    }
-    Ok((resolved_ids, resolved_bodies, unresolved))
-}
-
-fn copy_tree_filtered(
-    root: &Path,
-    cur: &Path,
-    dst: &Path,
-    omitted: &BTreeSet<String>,
-    selected: Option<&BTreeSet<String>>,
-) -> Result<(), String> {
-    for entry in fs::read_dir(cur).map_err(|e| format!("reading {}: {e}", cur.display()))? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.is_dir() {
-            copy_tree_filtered(root, &path, dst, omitted, selected)?;
-        } else if path.is_file() {
-            let rel = path
-                .strip_prefix(root)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .replace('\\', "/");
-            if omitted.contains(&rel) {
-                continue;
-            }
-            if let Some(sel) = selected {
-                if rel.ends_with(".go") && !sel.contains(&rel) {
-                    continue;
-                }
-            }
-            let target = dst.join(&rel);
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::copy(&path, &target).map_err(|e| format!("copying {rel}: {e}"))?;
-        }
-    }
-    Ok(())
-}
-
-fn stage_boundary(src: &Path, dst: &Path, case: &Fixture) -> Result<(), String> {
-    let omitted: BTreeSet<String> = case.omitted_files.iter().cloned().collect();
-    let selected: Option<BTreeSet<String>> = case
-        .selected_files
-        .as_ref()
-        .map(|s| s.iter().cloned().collect());
-    copy_tree_filtered(src, src, dst, &omitted, selected.as_ref())
-}
-
-fn collect_invocation_sites(
-    binary: &Path,
-    cwd: &Path,
-    case: &Fixture,
-    oracle: &OracleOutput,
-    resolved_ids: &BTreeMap<String, String>,
-    extra_env: &BTreeMap<String, String>,
-) -> Result<Vec<InvocationSiteCandidates>, String> {
-    let oracle_sites: BTreeMap<_, _> = oracle
-        .call_sites
-        .iter()
-        .map(|site| ((site.caller.as_str(), site.id.as_str()), site))
-        .collect();
-    let mut names_by_id = BTreeMap::new();
-    for (name, id) in resolved_ids {
-        names_by_id.insert(id.as_str(), name.as_str());
-    }
-    let mut sites = Vec::new();
-    for (caller, call_site) in case.all_call_sites() {
-        let Some(id) = resolved_ids.get(&caller) else {
-            // The caller's unresolved identity is already recorded in the submission.
-            continue;
-        };
-        let anchor = oracle_sites
-            .get(&(caller.as_str(), call_site.as_str()))
-            .ok_or_else(|| {
-                format!("adapter error: Go oracle did not locate {caller}@{call_site}")
-            })?;
-        if !cwd.join(&anchor.file).is_file() {
-            return Err(format!(
-                "adapter error: {caller}@{call_site} is outside the staged boundary"
-            ));
-        }
-        let reply = invoke_rgctl(
-            binary,
-            cwd,
-            &[
-                "cpg",
-                "reachability",
-                "--from",
-                id,
-                "--at",
-                &anchor.start.to_string(),
-            ],
-            extra_env,
-        )?;
-        let Some(target_ids) = decode_invocation_reply(reply, id, anchor.start)
-            .map_err(|error| format!("adapter error: invalid invocation reply for {caller}@{call_site}: {error}"))?
-        else {
-            continue;
-        };
-        // A fixture submission only names bodies in its declared inventory.
-        let targets: BTreeSet<_> = target_ids
-            .iter()
-            .filter_map(|target| names_by_id.get(target.as_str()))
-            .copied()
-            .map(str::to_owned)
-            .collect();
-        sites.push(InvocationSiteCandidates {
-            caller,
-            call_site,
-            targets: targets.into_iter().collect(),
-        });
-    }
-    Ok(sites)
-}
-
-fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
-    let corpus_root = root.join("corpora/reachability").join(language);
-    let manifest = load_manifest(&corpus_root.join("expectations.json"))?;
-    let oracle_tmp = TempDir::new("ckg-rgctl-oracle")?;
-    let oracle_bin = build_go_oracle(root, oracle_tmp.path())?;
-    let mut cases_out = BTreeMap::new();
-
-    for (name, case) in &manifest {
-        let src = corpus_root.join(case.directory.as_deref().unwrap_or(name));
-        let all_bodies = case.all_bodies();
-        let query_pairs = case.query_pairs();
-        let omitted: BTreeSet<String> = case.omitted_files.iter().cloned().collect();
-        let mut extra_env = BTreeMap::new();
-        if let Some(target) = &case.cross_compile {
-            extra_env.insert("GOOS".into(), target.goos.clone());
-            extra_env.insert("GOARCH".into(), target.goarch.clone());
-        }
-        if let Some(cgo) = case.cgo {
-            extra_env.insert("CGO_ENABLED".into(), if cgo { "1" } else { "0" }.into());
-        }
-
-        let oracle = run_go_oracle(&oracle_bin, &src, &case.build_tags, &extra_env)?;
-
-        let tmp = TempDir::new("ckg-rgctl-reach")?;
-        stage_boundary(&src, tmp.path(), case)?;
-        invoke_rgctl(
-            binary,
-            tmp.path(),
-            &[
-                "discover",
-                ".",
-                "-l",
-                language,
-                "--with-cfg",
-                "--with-operands",
-            ],
-            &extra_env,
-        )?;
-
-        let mut entities = list_entities(binary, tmp.path(), "function", &extra_env)?;
-        entities.extend(list_entities(binary, tmp.path(), "variable", &extra_env)?);
-
-        let (resolved_ids, resolved_bodies, unresolved_entities) =
-            anchor_all_bodies(name, tmp.path(), &all_bodies, &oracle, &omitted, &entities)?;
-
-        let mut steps = BTreeSet::new();
-        let mut pair_assessments = Vec::new();
-        for (caller, target) in &query_pairs {
-            let (Some(c_id), Some(t_id)) = (resolved_ids.get(caller), resolved_ids.get(target))
-            else {
-                pair_assessments.push(PairAssessment {
-                    from: caller.clone(),
-                    to: target.clone(),
-                    assessment: PairVerdict::Unknown,
-                });
-                continue;
-            };
-            let reply = invoke_rgctl(
-                binary,
-                tmp.path(),
-                &["cpg", "reachability", "--from", c_id, "--to", t_id],
-                &extra_env,
-            )?;
-            let verdict = decode_pair_reply(reply, c_id, t_id).map_err(|error| {
-                format!("adapter error: {name}: invalid reachability reply for {caller} -> {target}: {error}")
-            })?;
-            if verdict == PairVerdict::Candidate {
-                steps.insert([caller.clone(), target.clone()]);
-            }
-            pair_assessments.push(PairAssessment {
-                from: caller.clone(),
-                to: target.clone(),
-                assessment: verdict,
-            });
-        }
-
-        let invocation_sites =
-            collect_invocation_sites(binary, tmp.path(), case, &oracle, &resolved_ids, &extra_env)?;
-        cases_out.insert(
-            name.clone(),
-            Submission {
-                schema_version: 1,
-                case: name.clone(),
-                status: Some("ok".into()),
-                bodies: resolved_bodies,
-                candidate_steps: steps.into_iter().collect(),
-                complete_roots: Vec::new(),
-                pair_assessments,
-                invocation_sites,
-                unresolved_entities,
-                adapter_errors: Vec::new(),
-            },
-        );
-    }
-
-    let bundle = ReachabilityBundle {
-        schema_version: 1,
-        language: language.into(),
-        tool: ToolInfo {
-            name: "rgctl".into(),
-            version: rgctl_version(binary),
-        },
-        cases: cases_out,
-    };
-    serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())
-}
-
-fn byte_offset_to_line(source: &[u8], offset: usize) -> usize {
-    let end = offset.min(source.len());
-    source[..end].iter().filter(|&&b| b == b'\n').count() + 1
-}
-
 fn exported_edge_kind(edge: &Value) -> Option<&str> {
     edge.get("label")
         .or_else(|| edge.get("kind"))
@@ -750,25 +307,13 @@ fn exported_edge_kind(edge: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-/// Project a block + statement CFG onto `@site` lines by contracting non-`@site`
-/// intermediate blocks/statements (including empty synthetic entry/exit/merge blocks).
-fn project_cfg_to_sites(
-    cfg_json: &Value,
-    site_lines: &BTreeMap<usize, Vec<(String, String)>>,
-    out: &mut BTreeMap<String, EdgeBuckets>,
-) {
-    // Node keys: "in:<block>", "out:<block>", or "L:<block>:<idx>" mapped to optional site line.
-    let mut adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut node_line: BTreeMap<String, usize> = BTreeMap::new();
-    let mut site_nodes: Vec<(String, usize)> = Vec::new();
-
+fn parse_block_cfg(file: &str, cfg_json: &Value) -> RawBlockCfg {
+    let mut blocks = Vec::new();
     if let Some(nodes) = cfg_json.get("nodes").and_then(Value::as_array) {
         for blk in nodes {
             let Some(bid) = blk.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let entry_key = format!("in:{bid}");
-            let exit_key = format!("out:{bid}");
             let mut stmt_lines: Vec<usize> = blk
                 .get("statements")
                 .and_then(Value::as_array)
@@ -779,7 +324,6 @@ fn project_cfg_to_sites(
                         .collect()
                 })
                 .unwrap_or_default();
-            // Deduplicate consecutive identical lines within the same block (e.g. stmt + inline comment).
             stmt_lines.dedup();
             if stmt_lines.is_empty() {
                 if let Some(sl) = blk
@@ -791,469 +335,504 @@ fn project_cfg_to_sites(
                     stmt_lines.push(sl);
                 }
             }
-            if stmt_lines.is_empty() {
-                adj.entry(entry_key).or_default().insert(exit_key);
-            } else {
-                let mut prev = entry_key;
-                for (idx, ln) in stmt_lines.into_iter().enumerate() {
-                    let key = format!("s:{bid}:{idx}");
-                    adj.entry(prev).or_default().insert(key.clone());
-                    node_line.insert(key.clone(), ln);
-                    if site_lines.contains_key(&ln) {
-                        site_nodes.push((key.clone(), ln));
-                    }
-                    prev = key;
-                }
-                adj.entry(prev).or_default().insert(exit_key);
-            }
+            blocks.push(RawCfgBlock {
+                id: bid.to_string(),
+                stmt_lines,
+            });
         }
     }
-    if let Some(edges) = cfg_json.get("edges").and_then(Value::as_array) {
-        for e in edges {
-            let (Some(src), Some(dst)) = (
+    let mut edges = Vec::new();
+    if let Some(edge_arr) = cfg_json.get("edges").and_then(Value::as_array) {
+        for e in edge_arr {
+            if let (Some(src), Some(dst)) = (
                 e.get("source").and_then(Value::as_str),
                 e.get("target").and_then(Value::as_str),
-            ) else {
+            ) {
+                edges.push((src.to_string(), dst.to_string()));
+            }
+        }
+    }
+    RawBlockCfg {
+        file: file.to_string(),
+        blocks,
+        edges,
+    }
+}
+
+struct RgctlQuerySession {
+    binary: PathBuf,
+    work_dir: PathBuf,
+    env: BTreeMap<String, String>,
+}
+
+impl PairQuerySession for RgctlQuerySession {
+    fn assess_pair(&mut self, from_id: &str, to_id: &str) -> Result<PairVerdict, String> {
+        let reply = invoke_rgctl(
+            &self.binary,
+            &self.work_dir,
+            &["cpg", "reachability", "--from", from_id, "--to", to_id],
+            &self.env,
+        )?;
+        decode_pair_reply(reply, from_id, to_id)
+    }
+
+    fn invocation_site_targets(
+        &mut self,
+        caller_id: &str,
+        call_site: &OracleCallSite,
+    ) -> Result<Option<Vec<String>>, String> {
+        let reply = invoke_rgctl(
+            &self.binary,
+            &self.work_dir,
+            &[
+                "cpg",
+                "reachability",
+                "--from",
+                caller_id,
+                "--at",
+                &call_site.start.to_string(),
+            ],
+            &self.env,
+        )?;
+        decode_invocation_reply(reply, caller_id, call_site.start)
+    }
+}
+
+struct RgctlProvider {
+    binary: PathBuf,
+}
+
+impl RgctlProvider {
+    fn new(binary: PathBuf) -> Self {
+        Self { binary }
+    }
+}
+
+impl AnalyzerProvider for RgctlProvider {
+    fn tool_info(&self) -> Result<ToolInfo, String> {
+        Ok(ToolInfo {
+            name: "rgctl".into(),
+            version: rgctl_version(&self.binary),
+        })
+    }
+
+    fn languages(&self) -> Vec<String> {
+        vec!["go".into()]
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            cpg_families: BTreeSet::from([
+                EdgeFamily::Cfg,
+                EdgeFamily::DataDep,
+                EdgeFamily::CtrlDep,
+                EdgeFamily::Call,
+                EdgeFamily::Dag,
+            ]),
+            reachability: true,
+            reachability_exclusions: true,
+            dynamic_witness: true,
+            coordinate_precision: CoordinatePrecision::Byte,
+        }
+    }
+
+    fn analyze_cpg(
+        &self,
+        ctx: &AnalysisContext<'_>,
+        parsed_specs: &BTreeMap<String, ParsedSpec>,
+    ) -> Result<RawCpgOutput, String> {
+        let binary = &self.binary;
+        let cwd = ctx.work_dir;
+        let empty_env = ctx.env;
+
+        invoke_rgctl(
+            binary,
+            cwd,
+            &["discover", ".", "-l", ctx.language, "--with-cfg", "--with-operands"],
+            empty_env,
+        )?;
+
+        let export_path = cwd.join("graph_export.json");
+        let export_path_str = export_path.to_string_lossy().into_owned();
+        // Use top-level `rgctl export --export-format json --export-output <FILE>` to write
+        // the full graph JSON to disk (avoids the `--format`/`--output` clap collision on `cpg export`).
+        invoke_rgctl_raw(
+            binary,
+            cwd,
+            &[
+                "export",
+                "--export-format",
+                "json",
+                "--export-output",
+                &export_path_str,
+            ],
+            empty_env,
+        )?;
+        let raw_export = fs::read(&export_path).map_err(|e| {
+            format!(
+                "adapter error: reading cpg export output {}: {e}",
+                export_path.display()
+            )
+        })?;
+        let exported: Value = serde_json::from_slice(&raw_export).map_err(|e| {
+            format!(
+                "adapter error: parsing cpg export JSON {}: {e}",
+                export_path.display()
+            )
+        })?;
+        let export_nodes = exported
+            .get("nodes")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "adapter error: cpg export JSON missing 'nodes' array".to_string())?;
+        let export_edges = exported
+            .get("edges")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "adapter error: cpg export JSON missing 'edges' array".to_string())?;
+
+        let mut sites_by_file: BTreeMap<String, BTreeMap<usize, Vec<(String, String)>>> =
+            BTreeMap::new();
+        let mut file_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for (contract, spec) in parsed_specs {
+            for (site_id, &line) in &spec.sites {
+                sites_by_file
+                    .entry(spec.file.clone())
+                    .or_default()
+                    .entry(line)
+                    .or_default()
+                    .push((contract.clone(), site_id.clone()));
+            }
+            if !file_bytes.contains_key(&spec.file) {
+                if let Ok(bytes) = fs::read(cwd.join(&spec.file)) {
+                    file_bytes.insert(spec.file.clone(), bytes);
+                }
+            }
+        }
+
+        let fn_rows = list_entities(binary, cwd, "function", empty_env)?;
+        let mut fn_spans: BTreeMap<String, (String, usize, usize)> = BTreeMap::new();
+        for row in &fn_rows {
+            let Some(file_raw) = row.file.as_deref() else {
                 continue;
             };
-            adj.entry(format!("out:{src}"))
-                .or_default()
-                .insert(format!("in:{dst}"));
-        }
-    }
-
-    for (start_key, start_line) in &site_nodes {
-        let Some(src_sites) = site_lines.get(start_line) else {
-            continue;
-        };
-        let Some(first_hops) = adj.get(start_key) else {
-            continue;
-        };
-        let mut visited: BTreeSet<&str> = BTreeSet::new();
-        let mut queue: VecDeque<&str> = VecDeque::new();
-        for next in first_hops {
-            if visited.insert(next.as_str()) {
-                queue.push_back(next.as_str());
-            }
-        }
-        while let Some(cur) = queue.pop_front() {
-            if let Some(&ln) = node_line.get(cur) {
-                if let Some(dst_sites) = site_lines.get(&ln) {
-                    for (c1, s1) in src_sites {
-                        for (c2, s2) in dst_sites {
-                            if c1 == c2 && s1 != s2 {
-                                if let Some(b) = out.get_mut(c1) {
-                                    b.cfg.insert([s1.clone(), s2.clone()]);
-                                }
-                            }
-                        }
-                    }
-                    if cur != start_key.as_str() {
-                        continue;
-                    }
-                }
-            }
-            if let Some(nexts) = adj.get(cur) {
-                for n in nexts {
-                    if visited.insert(n.as_str()) {
-                        queue.push_back(n.as_str());
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-struct EdgeBuckets {
-    cfg: BTreeSet<[String; 2]>,
-    data_dep: BTreeSet<[String; 3]>,
-    ctrl_dep: BTreeSet<[String; 2]>,
-    call: BTreeSet<[String; 2]>,
-    dag: BTreeSet<[String; 2]>,
-}
-
-fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
-    let corpus_dir = root.join("corpora/cpg").join(language);
-    let parsed_specs = load_language_specs(root, language)?;
-    let tmp = TempDir::new("ckg-rgctl-cpg")?;
-    copy_tree_filtered(&corpus_dir, &corpus_dir, tmp.path(), &BTreeSet::new(), None)?;
-
-    let empty_env = BTreeMap::new();
-    invoke_rgctl(
-        binary,
-        tmp.path(),
-        &["discover", ".", "-l", language, "--with-cfg", "--with-operands"],
-        &empty_env,
-    )?;
-
-    let export_path = tmp.path().join("graph_export.json");
-    let export_path_str = export_path.to_string_lossy().into_owned();
-    // Use top-level `rgctl export --export-format json --export-output <FILE>` to write
-    // the full graph JSON to disk (avoids the `--format`/`--output` clap collision on `cpg export`).
-    invoke_rgctl_raw(
-        binary,
-        tmp.path(),
-        &[
-            "export",
-            "--export-format",
-            "json",
-            "--export-output",
-            &export_path_str,
-        ],
-        &empty_env,
-    )?;
-    let raw_export = fs::read(&export_path).map_err(|e| {
-        format!(
-            "adapter error: reading cpg export output {}: {e}",
-            export_path.display()
-        )
-    })?;
-    let exported: Value = serde_json::from_slice(&raw_export).map_err(|e| {
-        format!(
-            "adapter error: parsing cpg export JSON {}: {e}",
-            export_path.display()
-        )
-    })?;
-    let export_nodes = exported
-        .get("nodes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "adapter error: cpg export JSON missing 'nodes' array".to_string())?;
-    let export_edges = exported
-        .get("edges")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "adapter error: cpg export JSON missing 'edges' array".to_string())?;
-
-    let mut by_file_line: BTreeMap<(String, usize), Vec<(String, String)>> = BTreeMap::new();
-    let mut sites_by_file: BTreeMap<String, BTreeMap<usize, Vec<(String, String)>>> =
-        BTreeMap::new();
-    for (contract, spec) in &parsed_specs {
-        for (site_id, &line) in &spec.sites {
-            by_file_line
-                .entry((spec.file.clone(), line))
-                .or_default()
-                .push((contract.clone(), site_id.clone()));
-            sites_by_file
-                .entry(spec.file.clone())
-                .or_default()
-                .entry(line)
-                .or_default()
-                .push((contract.clone(), site_id.clone()));
-        }
-    }
-
-    let mut file_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for spec in parsed_specs.values() {
-        if let Ok(bytes) = fs::read(tmp.path().join(&spec.file)) {
-            file_bytes.insert(spec.file.clone(), bytes);
-        }
-    }
-
-    // Gather function spans via `rgctl find --type function` for call-site span mapping and inspect.
-    let fn_rows = list_entities(binary, tmp.path(), "function", &empty_env)?;
-    let mut fn_spans: BTreeMap<String, (String, usize, usize)> = BTreeMap::new();
-    for row in &fn_rows {
-        let Some(file_raw) = row.file.as_deref() else {
-            continue;
-        };
-        let Some(file_name) = Path::new(file_raw).file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let start_line = row.line.or_else(|| {
-            row.start_byte
-                .and_then(|sb| file_bytes.get(file_name).map(|b| byte_offset_to_line(b, sb)))
-        });
-        let Some(start_line) = start_line else {
-            continue;
-        };
-        let end_line = row
-            .end_byte
-            .and_then(|eb| {
-                file_bytes
-                    .get(file_name)
-                    .map(|b| byte_offset_to_line(b, eb.saturating_sub(1)))
-            })
-            .unwrap_or(start_line)
-            .max(start_line);
-        fn_spans.insert(row.id.clone(), (file_name.to_string(), start_line, end_line));
-    }
-
-    // First pass over exported nodes: collect function file paths (for Statement nodes' function_id).
-    let mut fn_file_by_id: BTreeMap<String, String> = BTreeMap::new();
-    for node in export_nodes {
-        let Some(id) = node.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let props = node.get("properties");
-        let file_raw = node
-            .get("file_path")
-            .or_else(|| node.get("file"))
-            .or_else(|| props.and_then(|p| p.get("file_path").or_else(|| p.get("file"))))
-            .and_then(Value::as_str);
-        if let Some(f) = file_raw.and_then(|p| Path::new(p).file_name().and_then(|s| s.to_str())) {
-            fn_file_by_id.insert(id.to_string(), f.to_string());
-        }
-    }
-
-    // Map each exported node ID to (declaration sites at start_line, all sites in body span).
-    let mut node_decl_sites: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    let mut node_span_sites: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for node in export_nodes {
-        let Some(id) = node.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let props = node.get("properties");
-        let file_name = node
-            .get("file_path")
-            .or_else(|| node.get("file"))
-            .or_else(|| props.and_then(|p| p.get("file_path").or_else(|| p.get("file"))))
-            .and_then(Value::as_str)
-            .and_then(|p| Path::new(p).file_name().and_then(|s| s.to_str()))
-            .map(str::to_owned)
-            .or_else(|| {
-                node.get("function_id")
-                    .or_else(|| props.and_then(|p| p.get("function_id")))
-                    .and_then(Value::as_str)
-                    .and_then(|fid| fn_file_by_id.get(fid).cloned())
+            let Some(file_name) = Path::new(file_raw).file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let start_line = row.line.or_else(|| {
+                row.start_byte.and_then(|sb| {
+                    file_bytes
+                        .get(file_name)
+                        .map(|b| spi::byte_offset_to_line(b, sb))
+                })
             });
-        let Some(file_name) = file_name else {
-            continue;
-        };
-        let start_line = node
-            .get("line")
-            .or_else(|| node.get("start_line"))
-            .or_else(|| props.and_then(|p| p.get("line").or_else(|| p.get("start_line"))))
-            .and_then(Value::as_u64)
-            .map(|v| v as usize)
-            .or_else(|| fn_spans.get(id).map(|s| s.1));
-        let Some(start_line) = start_line else {
-            continue;
-        };
-        let end_line = node
-            .get("end_line")
-            .or_else(|| props.and_then(|p| p.get("end_line")))
-            .and_then(Value::as_u64)
-            .map(|v| v as usize)
-            .or_else(|| fn_spans.get(id).map(|s| s.2))
-            .unwrap_or(start_line)
-            .max(start_line);
-
-        if let Some(list) = by_file_line.get(&(file_name.clone(), start_line)) {
-            node_decl_sites.insert(id.to_string(), list.clone());
+            let Some(start_line) = start_line else {
+                continue;
+            };
+            let end_line = row
+                .end_byte
+                .and_then(|eb| {
+                    file_bytes
+                        .get(file_name)
+                        .map(|b| spi::byte_offset_to_line(b, eb.saturating_sub(1)))
+                })
+                .unwrap_or(start_line)
+                .max(start_line);
+            fn_spans.insert(row.id.clone(), (file_name.to_string(), start_line, end_line));
         }
-        let mut matched = Vec::new();
-        for ln in start_line..=end_line {
-            if let Some(list) = by_file_line.get(&(file_name.clone(), ln)) {
-                matched.extend(list.iter().cloned());
+
+        let mut fn_file_by_id: BTreeMap<String, String> = BTreeMap::new();
+        for node in export_nodes {
+            let Some(id) = node.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let props = node.get("properties");
+            let file_raw = node
+                .get("file_path")
+                .or_else(|| node.get("file"))
+                .or_else(|| props.and_then(|p| p.get("file_path").or_else(|| p.get("file"))))
+                .and_then(Value::as_str);
+            if let Some(f) = file_raw.and_then(|p| Path::new(p).file_name().and_then(|s| s.to_str()))
+            {
+                fn_file_by_id.insert(id.to_string(), f.to_string());
             }
         }
-        if !matched.is_empty() {
-            node_span_sites.insert(id.to_string(), matched);
+
+        let mut raw_nodes = Vec::new();
+        for node in export_nodes {
+            let Some(id) = node.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let props = node.get("properties");
+            let file_name = node
+                .get("file_path")
+                .or_else(|| node.get("file"))
+                .or_else(|| props.and_then(|p| p.get("file_path").or_else(|| p.get("file"))))
+                .and_then(Value::as_str)
+                .and_then(|p| Path::new(p).file_name().and_then(|s| s.to_str()))
+                .map(str::to_owned)
+                .or_else(|| {
+                    node.get("function_id")
+                        .or_else(|| props.and_then(|p| p.get("function_id")))
+                        .and_then(Value::as_str)
+                        .and_then(|fid| fn_file_by_id.get(fid).cloned())
+                });
+            let Some(file_name) = file_name else {
+                continue;
+            };
+            let start_line = node
+                .get("line")
+                .or_else(|| node.get("start_line"))
+                .or_else(|| props.and_then(|p| p.get("line").or_else(|| p.get("start_line"))))
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .or_else(|| fn_spans.get(id).map(|s| s.1));
+            let Some(start_line) = start_line else {
+                continue;
+            };
+            let end_line = node
+                .get("end_line")
+                .or_else(|| props.and_then(|p| p.get("end_line")))
+                .and_then(Value::as_u64)
+                .map(|v| v as usize)
+                .or_else(|| fn_spans.get(id).map(|s| s.2))
+                .unwrap_or(start_line)
+                .max(start_line);
+            raw_nodes.push(RawNode {
+                id: id.to_string(),
+                file: file_name,
+                start_line,
+                end_line: Some(end_line),
+            });
         }
-    }
 
-    let mut buckets: BTreeMap<String, EdgeBuckets> = parsed_specs
-        .keys()
-        .map(|k| (k.clone(), EdgeBuckets::default()))
-        .collect();
-    // Use graph relationships to select which callers need call-site queries.
-    // The CLI remains responsible for selecting the concrete targets at each site.
-    let contracts: BTreeSet<_> = export_edges
-        .iter()
-        .filter(|edge| {
-            exported_edge_kind(edge).is_some_and(|kind| kind.eq_ignore_ascii_case("Overrides"))
-        })
-        .filter_map(|edge| {
-            edge.get("to").or_else(|| edge.get("target")).and_then(Value::as_str)
-        })
-        .collect();
-    let mut dispatch_callers = BTreeSet::new();
-
-    for edge in export_edges {
-        let src_id = edge
-            .get("from")
-            .or_else(|| edge.get("source"))
-            .and_then(Value::as_str);
-        let dst_id = edge
-            .get("to")
-            .or_else(|| edge.get("target"))
-            .and_then(Value::as_str);
-        let (Some(src_id), Some(dst_id)) = (src_id, dst_id) else {
-            continue;
-        };
-        let props = edge.get("properties").unwrap_or(edge);
-        let kind = exported_edge_kind(edge).unwrap_or("").to_ascii_lowercase();
-        if matches!(kind.as_str(), "call" | "calls" | "call_edge") && contracts.contains(dst_id) {
-            dispatch_callers.insert(src_id);
-        }
-        let var = props
-            .get("variable")
-            .or_else(|| props.get("var"))
-            .or_else(|| edge.get("variable"))
-            .or_else(|| edge.get("var"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-
-        let src_sites = node_span_sites.get(src_id);
-        let dst_sites = if matches!(kind.as_str(), "call" | "calls" | "call_edge") {
-            node_decl_sites
-                .get(dst_id)
-                .or_else(|| node_span_sites.get(dst_id))
-        } else {
-            node_span_sites.get(dst_id)
-        };
-        let (Some(src_sites), Some(dst_sites)) = (src_sites, dst_sites) else {
-            continue;
-        };
-        for (c1, s1) in src_sites {
-            for (c2, s2) in dst_sites {
-                if c1 != c2 || s1 == s2 {
-                    continue;
-                }
-                let Some(b) = buckets.get_mut(c1) else {
-                    continue;
-                };
-                match kind.as_str() {
-                    "cfg" | "cfg_edge" | "control_flow" => {
-                        b.cfg.insert([s1.clone(), s2.clone()]);
-                    }
-                    "data_dep" | "data_flow" | "def_use" if !var.is_empty() => {
-                        b.data_dep.insert([s1.clone(), s2.clone(), var.to_string()]);
-                    }
-                    "ctrl_dep" | "control_dependency" | "control_dep" => {
-                        b.ctrl_dep.insert([s1.clone(), s2.clone()]);
-                    }
-                    "call" | "calls" | "call_edge" => {
-                        b.call.insert([s1.clone(), s2.clone()]);
-                    }
-                    "dag" | "dag_dep" | "depends_on" => {
-                        b.dag.insert([s1.clone(), s2.clone()]);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    let invocation_queries = if language == "go" {
-        let help = Command::new(binary)
-            .current_dir(tmp.path())
-            .args(["cpg", "reachability", "--help"])
-            .output()
-            .map_err(|error| format!("adapter error: checking invocation query support: {error}"))?;
-        help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--at")
-    } else {
-        false
-    };
-
-    // Supplement L_proc CFG and PDG (data + control dep) via `rgctl inspect <fn> cfg|pdg`
-    // because `cpg export` omits intra-procedural CFG NEXT and PDG control edges.
-    for row in &fn_rows {
-        let (Some(file_raw), Some(span)) = (row.file.as_deref(), fn_spans.get(&row.id)) else {
-            continue;
-        };
-        let (file_name, start_line, end_line) = span;
-        let Some(file_site_map) = sites_by_file.get(file_name) else {
-            continue;
-        };
-        let fn_sites: BTreeMap<usize, Vec<(String, String)>> = file_site_map
-            .range(*start_line..=*end_line)
-            .map(|(&ln, v)| (ln, v.clone()))
+        let contracts: BTreeSet<&str> = export_edges
+            .iter()
+            .filter(|edge| {
+                exported_edge_kind(edge).is_some_and(|kind| kind.eq_ignore_ascii_case("Overrides"))
+            })
+            .filter_map(|edge| {
+                edge.get("to")
+                    .or_else(|| edge.get("target"))
+                    .and_then(Value::as_str)
+            })
             .collect();
-        if fn_sites.is_empty() || (!invocation_queries && fn_sites.len() < 2) {
-            continue;
-        }
-        let line_arg = start_line.to_string();
-        let inspect = |layer| {
-            let value = invoke_rgctl(binary, tmp.path(),
-                &["inspect", "--file", file_raw, "--line", &line_arg, &row.name, layer],
-                &empty_env,
-            ).map_err(|error| format!("adapter error: inspect {} {layer}: {error}", row.name))?;
-            for field in ["nodes", "edges"] {
-                if !value.get(field).is_some_and(Value::is_array) {
-                    return Err(format!("adapter error: inspect {} {layer} missing '{field}' array", row.name));
-                }
+        let mut dispatch_callers: BTreeSet<&str> = BTreeSet::new();
+        let mut raw_edges = Vec::new();
+
+        for edge in export_edges {
+            let src_id = edge
+                .get("from")
+                .or_else(|| edge.get("source"))
+                .and_then(Value::as_str);
+            let dst_id = edge
+                .get("to")
+                .or_else(|| edge.get("target"))
+                .and_then(Value::as_str);
+            let (Some(src_id), Some(dst_id)) = (src_id, dst_id) else {
+                continue;
+            };
+            let props = edge.get("properties").unwrap_or(edge);
+            let kind = exported_edge_kind(edge).unwrap_or("").to_ascii_lowercase();
+            if matches!(kind.as_str(), "call" | "calls" | "call_edge")
+                && contracts.contains(dst_id)
+            {
+                dispatch_callers.insert(src_id);
             }
-            Ok(value)
-        };
-        let cfg_json = inspect("cfg")?;
-        let operands = &cfg_json["operands"];
-        let has_nested_callable = operands["diagnostics"]
-            .as_array()
-            .is_some_and(|diagnostics| diagnostics.iter().any(|fact| fact["kind"] == "NestedCallable"));
-        let check_existing_dispatch =
-            dispatch_callers.contains(row.id.as_str()) || has_nested_callable;
-        let formal_reads = if invocation_queries {
-            formal_binding_reads(operands)
+            let var = props
+                .get("variable")
+                .or_else(|| props.get("var"))
+                .or_else(|| edge.get("variable"))
+                .or_else(|| edge.get("var"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match kind.as_str() {
+                "cfg" | "cfg_edge" | "control_flow" => raw_edges.push(RawEdge::Cfg {
+                    from: src_id.to_string(),
+                    to: dst_id.to_string(),
+                }),
+                "data_dep" | "data_flow" | "def_use" if !var.is_empty() => {
+                    raw_edges.push(RawEdge::DataDep {
+                        from: src_id.to_string(),
+                        to: dst_id.to_string(),
+                        var: var.to_string(),
+                    });
+                }
+                "ctrl_dep" | "control_dependency" | "control_dep" => {
+                    raw_edges.push(RawEdge::CtrlDep {
+                        from: src_id.to_string(),
+                        to: dst_id.to_string(),
+                    });
+                }
+                "call" | "calls" | "call_edge" => raw_edges.push(RawEdge::Call {
+                    from: src_id.to_string(),
+                    to: dst_id.to_string(),
+                }),
+                "dag" | "dag_dep" | "depends_on" => raw_edges.push(RawEdge::Dag {
+                    from: src_id.to_string(),
+                    to: dst_id.to_string(),
+                }),
+                _ => {}
+            }
+        }
+
+        let invocation_queries = if ctx.language == "go" {
+            let help = Command::new(binary)
+                .current_dir(cwd)
+                .args(["cpg", "reachability", "--help"])
+                .output()
+                .map_err(|error| {
+                    format!("adapter error: checking invocation query support: {error}")
+                })?;
+            help.status.success() && String::from_utf8_lossy(&help.stdout).contains("--at")
         } else {
-            BTreeSet::new()
+            false
         };
-        if invocation_queries && (check_existing_dispatch || !formal_reads.is_empty()) {
-            let source = file_bytes.get(file_name)
-                .ok_or_else(|| format!("adapter error: missing staged source for {file_name}"))?;
-            let calls = operands["calls"].as_array()
-                .ok_or_else(|| format!("adapter error: inspect {} missing CFG call operands", row.name))?;
-            for call in calls {
-                let invokes_formal = call["callee"]
-                    .as_u64()
-                    .is_some_and(|callee| formal_reads.contains(&callee));
-                if !check_existing_dispatch && !invokes_formal {
-                    continue;
-                }
-                let at = call.pointer("/span/start").and_then(Value::as_u64)
-                    .and_then(|offset| u32::try_from(offset).ok())
-                    .filter(|&offset| (offset as usize) < source.len())
-                    .ok_or_else(|| format!("adapter error: inspect {} returned an invalid call offset", row.name))?;
-                let line = byte_offset_to_line(source, at as usize);
-                let Some(source_sites) = fn_sites.get(&line) else {
-                    continue;
-                };
-                let reply = invoke_rgctl(
+
+        let mut block_cfgs = Vec::new();
+        for row in &fn_rows {
+            let (Some(file_raw), Some(span)) = (row.file.as_deref(), fn_spans.get(&row.id)) else {
+                continue;
+            };
+            let (file_name, start_line, end_line) = span;
+            let Some(file_site_map) = sites_by_file.get(file_name) else {
+                continue;
+            };
+            let fn_sites: BTreeMap<usize, Vec<(String, String)>> = file_site_map
+                .range(*start_line..=*end_line)
+                .map(|(&ln, v)| (ln, v.clone()))
+                .collect();
+            if fn_sites.is_empty() || (!invocation_queries && fn_sites.len() < 2) {
+                continue;
+            }
+            let line_arg = start_line.to_string();
+            let inspect = |layer| {
+                let value = invoke_rgctl(
                     binary,
-                    tmp.path(),
-                    &["cpg", "reachability", "--from", &row.id, "--at", &at.to_string()],
-                    &empty_env,
-                )?;
-                let reply = checked_invocation_reply(reply, &row.id, at)
-                    .map_err(|error| format!("adapter error: invalid invocation at {}:{line}: {error}", row.name))?;
-                // At a formal invocation the public result is a candidate set,
-                // which can include fallback targets under partial caller coverage.
-                if !reply.available
-                    || !(invokes_formal || reply.structural_dispatch || reply.resolved_bindings)
-                {
-                    continue;
+                    cwd,
+                    &[
+                        "inspect",
+                        "--file",
+                        file_raw,
+                        "--line",
+                        &line_arg,
+                        &row.name,
+                        layer,
+                    ],
+                    empty_env,
+                )
+                .map_err(|error| format!("adapter error: inspect {} {layer}: {error}", row.name))?;
+                for field in ["nodes", "edges"] {
+                    if !value.get(field).is_some_and(Value::is_array) {
+                        return Err(format!(
+                            "adapter error: inspect {} {layer} missing '{field}' array",
+                            row.name
+                        ));
+                    }
                 }
-                for target in &reply.targets {
-                    let Some(target_sites) = node_decl_sites.get(target) else {
+                Ok(value)
+            };
+            let cfg_json = inspect("cfg")?;
+            let operands = &cfg_json["operands"];
+            let has_nested_callable = operands["diagnostics"]
+                .as_array()
+                .is_some_and(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .any(|fact| fact["kind"] == "NestedCallable")
+                });
+            let check_existing_dispatch =
+                dispatch_callers.contains(row.id.as_str()) || has_nested_callable;
+            let formal_reads = if invocation_queries {
+                formal_binding_reads(operands)
+            } else {
+                BTreeSet::new()
+            };
+            if invocation_queries && (check_existing_dispatch || !formal_reads.is_empty()) {
+                let source = file_bytes.get(file_name).ok_or_else(|| {
+                    format!("adapter error: missing staged source for {file_name}")
+                })?;
+                let calls = operands["calls"].as_array().ok_or_else(|| {
+                    format!("adapter error: inspect {} missing CFG call operands", row.name)
+                })?;
+                for call in calls {
+                    let invokes_formal = call["callee"]
+                        .as_u64()
+                        .is_some_and(|callee| formal_reads.contains(&callee));
+                    if !check_existing_dispatch && !invokes_formal {
                         continue;
-                    };
-                    for (contract, from) in source_sites {
-                        for (target_contract, to) in target_sites {
-                            if contract == target_contract && from != to {
-                                if let Some(bucket) = buckets.get_mut(contract) {
-                                    bucket.call.insert([from.clone(), to.clone()]);
-                                }
-                            }
-                        }
+                    }
+                    let at = call
+                        .pointer("/span/start")
+                        .and_then(Value::as_u64)
+                        .and_then(|offset| u32::try_from(offset).ok())
+                        .filter(|&offset| (offset as usize) < source.len())
+                        .ok_or_else(|| {
+                            format!(
+                                "adapter error: inspect {} returned an invalid call offset",
+                                row.name
+                            )
+                        })?;
+                    let line = spi::byte_offset_to_line(source, at as usize);
+                    if !fn_sites.contains_key(&line) {
+                        continue;
+                    }
+                    let reply = invoke_rgctl(
+                        binary,
+                        cwd,
+                        &[
+                            "cpg",
+                            "reachability",
+                            "--from",
+                            &row.id,
+                            "--at",
+                            &at.to_string(),
+                        ],
+                        empty_env,
+                    )?;
+                    let reply = checked_invocation_reply(reply, &row.id, at).map_err(|error| {
+                        format!(
+                            "adapter error: invalid invocation at {}:{line}: {error}",
+                            row.name
+                        )
+                    })?;
+                    if !reply.available
+                        || !(invokes_formal || reply.structural_dispatch || reply.resolved_bindings)
+                    {
+                        continue;
+                    }
+                    let site_node_id = format!("__callsite:{}:{at}", row.id);
+                    raw_nodes.push(RawNode {
+                        id: site_node_id.clone(),
+                        file: file_name.clone(),
+                        start_line: line,
+                        end_line: Some(line),
+                    });
+                    for target in reply.targets {
+                        raw_edges.push(RawEdge::Call {
+                            from: site_node_id.clone(),
+                            to: target,
+                        });
                     }
                 }
             }
-        }
-        if fn_sites.len() < 2 {
-            continue;
-        }
-        project_cfg_to_sites(&cfg_json, &fn_sites, &mut buckets);
 
-        {
+            if fn_sites.len() < 2 {
+                continue;
+            }
+            block_cfgs.push(parse_block_cfg(file_name, &cfg_json));
+
             let pdg_json = inspect("pdg")?;
-            let mut node_line: BTreeMap<String, usize> = BTreeMap::new();
             if let Some(nodes) = pdg_json.get("nodes").and_then(Value::as_array) {
                 for n in nodes {
                     if let (Some(id), Some(ln)) = (
                         n.get("id").and_then(Value::as_str),
                         n.get("line").and_then(Value::as_u64).map(|l| l as usize),
                     ) {
-                        node_line.insert(id.to_string(), ln);
+                        raw_nodes.push(RawNode {
+                            id: format!("__pdg:{}:{id}", row.id),
+                            file: file_name.clone(),
+                            start_line: ln,
+                            end_line: Some(ln),
+                        });
                     }
                 }
             }
@@ -1266,234 +845,122 @@ fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String>
                     ) else {
                         continue;
                     };
-                    let (Some(&l1), Some(&l2)) = (node_line.get(src), node_line.get(dst)) else {
-                        continue;
-                    };
-                    let (Some(s1_list), Some(s2_list)) = (fn_sites.get(&l1), fn_sites.get(&l2))
-                    else {
-                        continue;
-                    };
                     let var = e.get("variable").and_then(Value::as_str).unwrap_or("");
-                    for (c1, s1) in s1_list {
-                        for (c2, s2) in s2_list {
-                            if c1 != c2 || s1 == s2 {
-                                continue;
-                            }
-                            let Some(b) = buckets.get_mut(c1) else {
-                                continue;
-                            };
-                            match kind {
-                                "data" if !var.is_empty() => {
-                                    // The PDG disambiguates shadowed bindings with a numeric
-                                    // suffix. Canonical edges use the source spelling and sites.
-                                    let name = var
-                                        .rsplit_once('#')
-                                        .filter(|(name, scope)| {
-                                            !name.is_empty() && !scope.is_empty()
-                                                && scope.bytes().all(|byte| byte.is_ascii_digit())
-                                        })
-                                        .map_or(var, |(name, _)| name);
-                                    b.data_dep.insert([s1.clone(), s2.clone(), name.to_owned()]);
-                                }
-                                "control" => {
-                                    b.ctrl_dep.insert([s1.clone(), s2.clone()]);
-                                }
-                                _ => {}
-                            }
+                    let src_key = format!("__pdg:{}:{src}", row.id);
+                    let dst_key = format!("__pdg:{}:{dst}", row.id);
+                    match kind {
+                        "data" if !var.is_empty() => {
+                            let name = var
+                                .rsplit_once('#')
+                                .filter(|(name, scope)| {
+                                    !name.is_empty()
+                                        && !scope.is_empty()
+                                        && scope.bytes().all(|byte| byte.is_ascii_digit())
+                                })
+                                .map_or(var, |(name, _)| name);
+                            raw_edges.push(RawEdge::DataDep {
+                                from: src_key,
+                                to: dst_key,
+                                var: name.to_owned(),
+                            });
                         }
+                        "control" => raw_edges.push(RawEdge::CtrlDep {
+                            from: src_key,
+                            to: dst_key,
+                        }),
+                        _ => {}
                     }
                 }
             }
         }
+
+        Ok(RawCpgOutput {
+            nodes: raw_nodes,
+            edges: raw_edges,
+            block_cfgs,
+        })
     }
 
-    let mut specs_out = BTreeMap::new();
-    for (contract, spec) in parsed_specs {
-        let b = buckets.remove(&contract).unwrap_or_default();
-        let sites = spec
-            .sites
-            .into_iter()
-            .map(|(id, line)| {
-                (
-                    id,
-                    SiteLoc {
-                        file: spec.file.clone(),
-                        line,
-                    },
-                )
-            })
-            .collect();
-        specs_out.insert(
-            contract,
-            SpecGraph {
-                status: "ok".into(),
-                sites,
-                cfg: b.cfg.into_iter().collect(),
-                data_dep: b.data_dep.into_iter().collect(),
-                ctrl_dep: b.ctrl_dep.into_iter().collect(),
-                call: b.call.into_iter().collect(),
-                dag: b.dag.into_iter().collect(),
-            },
-        );
-    }
-
-    let submission = CpgSubmission {
-        schema_version: 1,
-        language: language.into(),
-        tool: ToolInfo {
-            name: "rgctl".into(),
-            version: rgctl_version(binary),
-        },
-        specs: specs_out,
-    };
-    serde_json::to_string_pretty(&submission).map_err(|e| e.to_string())
-}
-
-fn run_witness(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
-    let traces_path = root
-        .join("corpora/witnesses")
-        .join(language)
-        .join("traces.json");
-    let manifest = load_witness_manifest(root, &traces_path)?;
-    let oracle_tmp = TempDir::new("ckg-rgctl-wit-oracle")?;
-    let oracle_bin = build_go_oracle(root, oracle_tmp.path())?;
-    let mut suites_out = BTreeMap::new();
-    let empty_env = BTreeMap::new();
-    let empty_omitted = BTreeSet::new();
-
-    for (name, spec) in &manifest {
-        let src = root.join(&spec.source_dir);
-        let all_bodies = spec.all_bodies();
-        let oracle = run_go_oracle(&oracle_bin, &src, "", &empty_env)?;
-
-        let tmp = TempDir::new("ckg-rgctl-witness")?;
-        copy_tree_filtered(&src, &src, tmp.path(), &empty_omitted, None)?;
+    fn analyze_boundary(&self, ctx: &AnalysisContext<'_>) -> Result<BoundaryAnalysis, String> {
         invoke_rgctl(
-            binary,
-            tmp.path(),
-            &["discover", ".", "-l", language, "--with-cfg", "--with-operands"],
-            &empty_env,
+            &self.binary,
+            ctx.work_dir,
+            &[
+                "discover",
+                ".",
+                "-l",
+                ctx.language,
+                "--with-cfg",
+                "--with-operands",
+            ],
+            ctx.env,
         )?;
-
-        let mut entities = list_entities(binary, tmp.path(), "function", &empty_env)?;
-        entities.extend(list_entities(binary, tmp.path(), "variable", &empty_env)?);
-
-        let (resolved_ids, resolved_bodies, unresolved_entities) =
-            anchor_all_bodies(name, tmp.path(), &all_bodies, &oracle, &empty_omitted, &entities)?;
-
-        let mut steps = BTreeSet::new();
-        for [caller, callee] in &spec.observed_paths {
-            let (Some(c_id), Some(t_id)) = (resolved_ids.get(caller), resolved_ids.get(callee))
-            else {
-                continue;
-            };
-            let reply = invoke_rgctl(
-                binary,
-                tmp.path(),
-                &["cpg", "reachability", "--from", c_id, "--to", t_id],
-                &empty_env,
-            )?;
-            let verdict = decode_pair_reply(reply, c_id, t_id).map_err(|error| {
-                format!("adapter error: witness/{name}: invalid reply for {caller} -> {callee}: {error}")
-            })?;
-            if verdict == PairVerdict::Candidate {
-                steps.insert([caller.clone(), callee.clone()]);
-            }
-        }
-
-        suites_out.insert(
-            name.clone(),
-            WitnessSuiteGraph {
-                status: "ok".into(),
-                bodies: resolved_bodies,
-                candidate_steps: steps.into_iter().collect(),
-                unresolved_entities,
-                adapter_errors: Vec::new(),
-            },
-        );
+        let mut rows = list_entities(&self.binary, ctx.work_dir, "function", ctx.env)?;
+        rows.extend(list_entities(&self.binary, ctx.work_dir, "variable", ctx.env)?);
+        let entities = rows
+            .into_iter()
+            .map(EntityRow::into_analyzer_entity)
+            .collect();
+        let session = RgctlQuerySession {
+            binary: self.binary.clone(),
+            work_dir: ctx.work_dir.to_path_buf(),
+            env: ctx.env.clone(),
+        };
+        Ok(BoundaryAnalysis {
+            entities,
+            model: ReachabilityModel::Query(Box::new(session)),
+        })
     }
-
-    let submission = WitnessSubmission {
-        schema_version: 1,
-        language: language.into(),
-        tool: ToolInfo {
-            name: "rgctl".into(),
-            version: rgctl_version(binary),
-        },
-        suites: suites_out,
-    };
-    serde_json::to_string_pretty(&submission).map_err(|e| e.to_string())
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let [track, rest @ ..] = args.as_slice() else {
-        return Err("usage: rgctl-adapter <cpg|reachability|witness> [--root DIR] [--language LANG] [--rgctl-bin PATH] [--out FILE]".into());
-    };
-    let mut root = PathBuf::from(".");
-    let mut language = "go".to_string();
-    let mut rgctl_bin: Option<String> = None;
-    let mut out: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
-            "--root" => {
-                i += 1;
-                root = PathBuf::from(rest.get(i).ok_or("--root requires a path")?);
-            }
-            "--language" => {
-                i += 1;
-                language = rest.get(i).ok_or("--language requires a value")?.clone();
-            }
-            "--rgctl-bin" => {
-                i += 1;
-                rgctl_bin = Some(rest.get(i).ok_or("--rgctl-bin requires a path")?.clone());
-            }
-            "--out" => {
-                i += 1;
-                out = Some(PathBuf::from(rest.get(i).ok_or("--out requires a path")?));
-            }
-            other => return Err(format!("unknown argument {other:?}")),
-        }
-        i += 1;
-    }
+#[cfg(test)]
+fn run_cpg(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
+    let sub = spi::execute_cpg(&RgctlProvider::new(binary.to_path_buf()), root, language)?;
+    serde_json::to_string_pretty(&sub).map_err(|e| e.to_string())
+}
 
-    let root = root
-        .canonicalize()
-        .map_err(|error| format!("resolving corpus root {}: {error}", root.display()))?;
-    let binary = resolve_rgctl(rgctl_bin.as_deref())?;
-    let rendered = match track.as_str() {
-        "cpg" => run_cpg(&binary, &root, &language)?,
-        "reachability" => run_reachability(&binary, &root, &language)?,
-        "witness" => run_witness(&binary, &root, &language)?,
-        other => {
-            return Err(format!(
-                "unknown track {other:?} (expected cpg|reachability|witness)"
-            ))
-        }
-    };
-    if let Some(path) = out {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-        }
-        fs::write(&path, format!("{rendered}\n"))
-            .map_err(|e| format!("writing {}: {e}", path.display()))?;
-    } else {
-        println!("{rendered}");
-    }
-    Ok(())
+#[cfg(test)]
+fn run_reachability(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
+    let bundle =
+        spi::execute_reachability(&RgctlProvider::new(binary.to_path_buf()), root, language)?;
+    serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn run_witness(binary: &Path, root: &Path, language: &str) -> Result<String, String> {
+    let sub = spi::execute_witness(&RgctlProvider::new(binary.to_path_buf()), root, language)?;
+    serde_json::to_string_pretty(&sub).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn anchor_all_bodies(
+    case_name: &str,
+    root: &Path,
+    labels: &[String],
+    oracle: &OracleOutput,
+    omitted_files: &BTreeSet<String>,
+    entities: &[EntityRow],
+) -> Result<(BTreeMap<String, String>, Vec<String>, Vec<UnresolvedEntity>), String> {
+    let spi_entities: Vec<AnalyzerEntity> = entities
+        .iter()
+        .cloned()
+        .map(EntityRow::into_analyzer_entity)
+        .collect();
+    spi::anchor_all_bodies(
+        case_name,
+        root,
+        labels,
+        oracle,
+        omitted_files,
+        &spi_entities,
+        CoordinatePrecision::Byte,
+    )
 }
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
-    }
+    spi::run_adapter_cli("rgctl-adapter", Some("--rgctl-bin"), |explicit| {
+        Ok(Box::new(RgctlProvider::new(resolve_rgctl(explicit)?)))
+    })
 }
 
 #[cfg(test)]
@@ -1552,6 +1019,7 @@ mod tests {
                     name: "initialized".into(),
                     file: "main.go".into(),
                     start: 104,
+                    end: 0,
                     line: 6,
                     initializer: true,
                     literal: false,
@@ -1560,6 +1028,7 @@ mod tests {
                     name: "init#1".into(),
                     file: "main.go".into(),
                     start: 250,
+                    end: 0,
                     line: 12,
                     initializer: false,
                     literal: false,
@@ -1568,6 +1037,7 @@ mod tests {
                     name: "init#2".into(),
                     file: "main.go".into(),
                     start: 290,
+                    end: 0,
                     line: 13,
                     initializer: false,
                     literal: false,
@@ -1576,6 +1046,7 @@ mod tests {
                     name: "Invoke.func1".into(),
                     file: "main.go".into(),
                     start: 180,
+                    end: 0,
                     line: 10,
                     initializer: false,
                     literal: true,
@@ -1584,6 +1055,7 @@ mod tests {
                     name: "MissingInAnalyzer".into(),
                     file: "main.go".into(),
                     start: 400,
+                    end: 0,
                     line: 15,
                     initializer: false,
                     literal: false,
@@ -1624,6 +1096,7 @@ mod tests {
                 name: "Dup".into(),
                 file: "main.go".into(),
                 start: 10,
+                end: 0,
                 line: 2,
                 initializer: false,
                 literal: false,
@@ -1695,7 +1168,8 @@ mod tests {
         let tgt_start = cg01_src.find("func cg01Target").unwrap();
         let tgt_end = cg01_src.find("func cg01Decoy").unwrap();
         let pdg_src =
-            fs::read_to_string(root.join("corpora/cpg/go/pdg_01_straight_line_def_use.go")).unwrap();
+            fs::read_to_string(root.join("corpora/cpg/go/pdg_01_straight_line_def_use.go"))
+                .unwrap();
         let pdg_start = pdg_src.find("func Pdg01StraightLineDefUse").unwrap();
         let pdg_end = pdg_src.len();
         let log_file = tmp.path().join("invocations.log");
@@ -1779,11 +1253,16 @@ exit 1
         assert!(log.contains("export --export-format json --export-output "));
 
         let script = fs::read_to_string(&mock).unwrap();
-        for (command, diagnostic) in [("exit 1", "failed"), ("echo '{}'; exit 0", "missing 'nodes' array")] {
+        for (command, diagnostic) in [
+            ("exit 1", "failed"),
+            ("echo '{}'; exit 0", "missing 'nodes' array"),
+        ] {
             let broken = script.replace(
                 r#"*"inspect"*" cfg")"#,
-                &format!(r#"*"inspect"*" cfg") {command} ;;
-  *"never matches"*)"#),
+                &format!(
+                    r#"*"inspect"*" cfg") {command} ;;
+  *"never matches"*)"#
+                ),
             );
             assert_ne!(broken, script);
             let broken_mock = write_mock_bin(tmp.path(), "broken-inspect", &broken);
@@ -1956,7 +1435,10 @@ exit 1
         let submission: WitnessSubmission = serde_json::from_str(&output).unwrap();
         submission.validate().unwrap();
         let suite = &submission.suites["mixed"];
-        assert_eq!(suite.candidate_steps, [["Root".to_owned(), "Reachable".to_owned()]]);
+        assert_eq!(
+            suite.candidate_steps,
+            [["Root".to_owned(), "Reachable".to_owned()]]
+        );
         assert_eq!(suite.unresolved_entities.len(), 1);
         assert_eq!(suite.unresolved_entities[0].label, "Missing");
 
@@ -1967,6 +1449,9 @@ exit 1
         assert_ne!(invalid_witness, witness_script);
         let invalid_witness = write_mock_bin(tmp.path(), "invalid-witness", &invalid_witness);
         let error = run_witness(&invalid_witness, &root, "go").unwrap_err();
-        assert!(error.contains("witness/mixed: invalid reply for Root -> Reachable"), "{error}");
+        assert!(
+            error.contains("witness/mixed: invalid reply for Root -> Reachable"),
+            "{error}"
+        );
     }
 }

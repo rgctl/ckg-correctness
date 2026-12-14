@@ -1,6 +1,10 @@
 //! Structured JSON and Markdown scorecard reporting for CPG, Reachability, and Dynamic Witness tracks.
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+};
 
 fn is_zero(v: &usize) -> bool {
     *v == 0
@@ -148,6 +152,8 @@ pub struct Scorecard {
     pub tool: ToolInfo,
     pub overall: ScoreMetrics,
     pub by_tier: BTreeMap<String, ScoreMetrics>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_family: BTreeMap<String, ScoreMetrics>,
     pub items: Vec<ItemScore>,
 }
 
@@ -229,6 +235,27 @@ impl Scorecard {
                 out.push_str(&format!(
                     "| {} | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
                     tier,
+                    pct(m.coverage),
+                    m.analyzed_ok,
+                    m.applicable_total,
+                    pct(m.recall),
+                    m.tp,
+                    m.tp + m.fn_count,
+                    pct(m.sanity),
+                    m.tn,
+                    m.tn + m.fp_forbidden,
+                ));
+            }
+        }
+
+        if !self.by_family.is_empty() {
+            out.push_str("\n## Per-Family Breakdown\n\n");
+            out.push_str("| Family | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+            out.push_str("| --- | ---: | ---: | ---: |\n");
+            for (family, m) in &self.by_family {
+                out.push_str(&format!(
+                    "| `{}` | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                    family,
                     pct(m.coverage),
                     m.analyzed_ok,
                     m.applicable_total,
@@ -398,7 +425,404 @@ impl MergedScorecard {
                     ));
                 }
             }
+            if !card.by_family.is_empty() {
+                out.push_str("\n### Per-Family Breakdown\n\n");
+                out.push_str("| Family | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+                out.push_str("| --- | ---: | ---: | ---: |\n");
+                for (family, m) in &card.by_family {
+                    out.push_str(&format!(
+                        "| `{}` | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                        family,
+                        pct(m.coverage),
+                        m.analyzed_ok,
+                        m.applicable_total,
+                        pct(m.recall),
+                        m.tp,
+                        m.tp + m.fn_count,
+                        pct(m.sanity),
+                        m.tn,
+                        m.tn + m.fp_forbidden,
+                    ));
+                }
+            }
         }
         out
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComparedTool {
+    pub tool: ToolInfo,
+    pub conformance_version: String,
+    pub overall: ScoreMetrics,
+    pub by_tier: BTreeMap<String, ScoreMetrics>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_family: BTreeMap<String, ScoreMetrics>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolItemSummary {
+    pub tool: String,
+    pub status: String,
+    pub recall: f64,
+    pub sanity: f64,
+    pub tp: usize,
+    pub fn_count: usize,
+    pub tn: usize,
+    pub fp_forbidden: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemDisagreement {
+    pub id: String,
+    pub tier: String,
+    pub results: Vec<ToolItemSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComparisonReport {
+    pub schema_version: u32,
+    pub track: String,
+    pub language: String,
+    pub tools: Vec<ComparedTool>,
+    pub disagreements: Vec<ItemDisagreement>,
+}
+
+impl ComparisonReport {
+    pub fn from_scorecards(cards: Vec<Scorecard>) -> Result<Self, String> {
+        if cards.len() < 2 {
+            return Err("report --compare requires at least 2 scorecards".into());
+        }
+        let track = cards[0].track.clone();
+        let language = cards[0].language.clone();
+        for card in &cards[1..] {
+            if card.track != track || card.language != language {
+                return Err(format!(
+                    "cannot compare incompatible scorecards: expected track={track:?} language={language:?}, got track={:?} language={:?} (tool {})",
+                    card.track, card.language, card.tool.name
+                ));
+            }
+        }
+
+        let mut all_ids: BTreeSet<String> = BTreeSet::new();
+        let mut tiers: BTreeMap<String, String> = BTreeMap::new();
+        let mut per_tool_items: Vec<BTreeMap<&str, &ItemScore>> = Vec::with_capacity(cards.len());
+        for card in &cards {
+            let mut map = BTreeMap::new();
+            for item in &card.items {
+                all_ids.insert(item.id.clone());
+                tiers.entry(item.id.clone()).or_insert_with(|| item.tier.clone());
+                map.insert(item.id.as_str(), item);
+            }
+            per_tool_items.push(map);
+        }
+
+        let mut disagreements = Vec::new();
+        for id in all_ids {
+            let mut results = Vec::with_capacity(cards.len());
+            for (idx, card) in cards.iter().enumerate() {
+                let label = format!("{} {}", card.tool.name, card.tool.version);
+                if let Some(item) = per_tool_items[idx].get(id.as_str()) {
+                    results.push(ToolItemSummary {
+                        tool: label,
+                        status: item.status.clone(),
+                        recall: item.metrics.recall,
+                        sanity: item.metrics.sanity,
+                        tp: item.metrics.tp,
+                        fn_count: item.metrics.fn_count,
+                        tn: item.metrics.tn,
+                        fp_forbidden: item.metrics.fp_forbidden,
+                    });
+                } else {
+                    results.push(ToolItemSummary {
+                        tool: label,
+                        status: "missing".into(),
+                        recall: 0.0,
+                        sanity: 1.0,
+                        tp: 0,
+                        fn_count: 0,
+                        tn: 0,
+                        fp_forbidden: 0,
+                    });
+                }
+            }
+            let first = &results[0];
+            let differs = results[1..].iter().any(|r| {
+                r.status != first.status
+                    || r.tp != first.tp
+                    || r.fn_count != first.fn_count
+                    || r.tn != first.tn
+                    || r.fp_forbidden != first.fp_forbidden
+            });
+            if differs {
+                disagreements.push(ItemDisagreement {
+                    tier: tiers.get(&id).cloned().unwrap_or_default(),
+                    id,
+                    results,
+                });
+            }
+        }
+
+        let tools = cards
+            .into_iter()
+            .map(|c| ComparedTool {
+                tool: c.tool,
+                conformance_version: c.conformance_version,
+                overall: c.overall,
+                by_tier: c.by_tier,
+                by_family: c.by_family,
+            })
+            .collect();
+
+        Ok(Self {
+            schema_version: 1,
+            track,
+            language,
+            tools,
+            disagreements,
+        })
+    }
+
+    pub fn render_markdown(&self) -> String {
+        let mut out = String::new();
+        let is_witness = self.track == "dynamic_witness";
+        out.push_str(&format!(
+            "# CKG Conformance Comparison — {} ({})\n\n",
+            self.track, self.language
+        ));
+
+        out.push_str("## Overall\n\n");
+        if is_witness {
+            out.push_str("| Tool | Conformance | Coverage | Dynamic Witness Recall |\n");
+            out.push_str("| --- | --- | ---: | ---: |\n");
+            for t in &self.tools {
+                out.push_str(&format!(
+                    "| `{} {}` | `{}` | {} ({}/{}) | {} ({}/{}) |\n",
+                    t.tool.name,
+                    t.tool.version,
+                    t.conformance_version,
+                    pct(t.overall.coverage),
+                    t.overall.analyzed_ok,
+                    t.overall.applicable_total,
+                    pct(t.overall.recall),
+                    t.overall.tp,
+                    t.overall.tp + t.overall.fn_count,
+                ));
+            }
+        } else {
+            out.push_str("| Tool | Conformance | Coverage | Recall (Soundness) | Sanity (Specificity) |\n");
+            out.push_str("| --- | --- | ---: | ---: | ---: |\n");
+            for t in &self.tools {
+                out.push_str(&format!(
+                    "| `{} {}` | `{}` | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                    t.tool.name,
+                    t.tool.version,
+                    t.conformance_version,
+                    pct(t.overall.coverage),
+                    t.overall.analyzed_ok,
+                    t.overall.applicable_total,
+                    pct(t.overall.recall),
+                    t.overall.tp,
+                    t.overall.tp + t.overall.fn_count,
+                    pct(t.overall.sanity),
+                    t.overall.tn,
+                    t.overall.tn + t.overall.fp_forbidden,
+                ));
+            }
+        }
+
+        let all_tiers: BTreeSet<&str> = self
+            .tools
+            .iter()
+            .flat_map(|t| t.by_tier.keys().map(String::as_str))
+            .collect();
+        if !all_tiers.is_empty() {
+            out.push_str("\n## Per-Tier Comparison\n\n");
+            out.push_str("| Tier |");
+            for t in &self.tools {
+                out.push_str(&format!(" `{} {}` |", t.tool.name, t.tool.version));
+            }
+            out.push_str("\n| --- |");
+            for _ in &self.tools {
+                out.push_str(" ---: |");
+            }
+            out.push('\n');
+            for tier in all_tiers {
+                out.push_str(&format!("| {tier} |"));
+                for t in &self.tools {
+                    if let Some(m) = t.by_tier.get(tier) {
+                        if is_witness {
+                            out.push_str(&format!(" R {} |", pct(m.recall)));
+                        } else {
+                            out.push_str(&format!(
+                                " R {} / S {} |",
+                                pct(m.recall),
+                                pct(m.sanity)
+                            ));
+                        }
+                    } else {
+                        out.push_str(" n/a |");
+                    }
+                }
+                out.push('\n');
+            }
+        }
+
+        let all_families: BTreeSet<&str> = self
+            .tools
+            .iter()
+            .flat_map(|t| t.by_family.keys().map(String::as_str))
+            .collect();
+        if !all_families.is_empty() {
+            out.push_str("\n## Per-Family Comparison\n\n");
+            out.push_str("| Family |");
+            for t in &self.tools {
+                out.push_str(&format!(" `{} {}` |", t.tool.name, t.tool.version));
+            }
+            out.push_str("\n| --- |");
+            for _ in &self.tools {
+                out.push_str(" ---: |");
+            }
+            out.push('\n');
+            for fam in all_families {
+                out.push_str(&format!("| `{fam}` |"));
+                for t in &self.tools {
+                    if let Some(m) = t.by_family.get(fam) {
+                        out.push_str(&format!(
+                            " C {} / R {} / S {} |",
+                            pct(m.coverage),
+                            pct(m.recall),
+                            pct(m.sanity)
+                        ));
+                    } else {
+                        out.push_str(" n/a |");
+                    }
+                }
+                out.push('\n');
+            }
+        }
+
+        out.push_str("\n## Disagreements\n\n");
+        if self.disagreements.is_empty() {
+            out.push_str("None — all compared tools produced identical per-item results.\n");
+        } else {
+            out.push_str("| Item | Tier |");
+            for t in &self.tools {
+                out.push_str(&format!(" `{} {}` |", t.tool.name, t.tool.version));
+            }
+            out.push_str("\n| --- | --- |");
+            for _ in &self.tools {
+                out.push_str(" ---: |");
+            }
+            out.push('\n');
+            for d in &self.disagreements {
+                out.push_str(&format!("| `{}` | {} |", d.id, d.tier));
+                for r in &d.results {
+                    if r.status != "ok" {
+                        out.push_str(&format!(" `{}` |", r.status));
+                    } else if is_witness {
+                        out.push_str(&format!(" R {} |", pct(r.recall)));
+                    } else {
+                        out.push_str(&format!(
+                            " R {} / S {} |",
+                            pct(r.recall),
+                            pct(r.sanity)
+                        ));
+                    }
+                }
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_card(name: &str, track: &str, lang: &str, cfg_ok: bool) -> Scorecard {
+        let cfg_c = Counters {
+            applicable_total: 1,
+            analyzed_ok: usize::from(cfg_ok),
+            tp: if cfg_ok { 2 } else { 0 },
+            fn_count: if cfg_ok { 0 } else { 2 },
+            tn: 1,
+            ..Default::default()
+        };
+        let call_c = Counters {
+            applicable_total: 1,
+            analyzed_ok: 1,
+            tp: 1,
+            fn_count: 0,
+            tn: 1,
+            ..Default::default()
+        };
+        let mut overall = Counters::default();
+        overall.merge(&cfg_c);
+        overall.merge(&call_c);
+
+        let mut by_tier = BTreeMap::new();
+        by_tier.insert("L1".into(), overall.metrics());
+        let mut by_family = BTreeMap::new();
+        by_family.insert("cfg".into(), cfg_c.metrics());
+        by_family.insert("call".into(), call_c.metrics());
+
+        Scorecard {
+            schema_version: 1,
+            conformance_version: "abc1234".into(),
+            track: track.into(),
+            language: lang.into(),
+            archetype: "imperative_systems".into(),
+            tool: ToolInfo {
+                name: name.into(),
+                version: "1.0.0".into(),
+            },
+            overall: overall.metrics(),
+            by_tier,
+            by_family,
+            items: vec![
+                ItemScore {
+                    id: "CFG-01_IF_ELSE_MERGE".into(),
+                    tier: "L1".into(),
+                    status: if cfg_ok { "ok" } else { "unsupported" }.into(),
+                    metrics: cfg_c.metrics(),
+                    failures: if cfg_ok {
+                        vec![]
+                    } else {
+                        vec!["spec status is \"unsupported\"".into()]
+                    },
+                },
+                ItemScore {
+                    id: "CG-01_DIRECT_CALL".into(),
+                    tier: "L1".into(),
+                    status: "ok".into(),
+                    metrics: call_c.metrics(),
+                    failures: vec![],
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn comparison_report_highlights_family_and_item_disagreements() {
+        let a = sample_card("full_cpg", "cpg", "go", true);
+        let b = sample_card("call_only", "cpg", "go", false);
+        let cmp = ComparisonReport::from_scorecards(vec![a, b]).unwrap();
+        assert_eq!(cmp.disagreements.len(), 1);
+        assert_eq!(cmp.disagreements[0].id, "CFG-01_IF_ELSE_MERGE");
+        let md = cmp.render_markdown();
+        assert!(md.contains("Per-Family Comparison"));
+        assert!(md.contains("`cfg`"));
+        assert!(md.contains("`call`"));
+        assert!(md.contains("`unsupported`"));
+    }
+
+    #[test]
+    fn comparison_report_rejects_mismatched_tracks_or_single_card() {
+        let a = sample_card("a", "cpg", "go", true);
+        let b = sample_card("b", "reachability", "go", true);
+        assert!(ComparisonReport::from_scorecards(vec![a.clone()]).is_err());
+        assert!(ComparisonReport::from_scorecards(vec![a, b]).is_err());
     }
 }

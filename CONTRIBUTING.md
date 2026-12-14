@@ -84,10 +84,10 @@ Use the reachability track for **multi-file build boundaries, omitted external c
 4. Add a standalone Rust compiler validator binary under `toolchains/<lang>/validate.rs` and wire it into [.github/workflows/ci.yml](.github/workflows/ci.yml).
 5. **No changes to `runner/` or `adapters/` should be needed** unless introducing a new predicate family.
 
-### Adding a New Analyzer Adapter
-1. Add a separate `[[bin]]` entry in [Cargo.toml](Cargo.toml) pointing to `adapters/<tool>/main.rs`.
-2. Invoke the analyzer strictly as an external black-box executable (no linking against analyzer internals).
-3. Emit JSON conforming to [spec/canonical_graph.schema.json](spec/canonical_graph.schema.json) (`cpg`) and/or [spec/reachability/submission.schema.json](spec/reachability/submission.schema.json) (`reachability`) and pipe it into `ckg-conformance`.
+### Adding an External Analyzer Adapter
+1. Host the adapter in its own repository (or external workspace) — analyzer-specific adapter code does not need to live in `ckg-correctness`.
+2. Implement the black-box Process SPI documented in [spec/adapter-spi.md](spec/adapter-spi.md) (`<binary> [args...] <cpg|reachability|witness> --root <DIR> --language <LANG> --out <FILE>`). External Rust adapters may optionally depend on `ckg_conformance` and implement `ckg_conformance::spi::AnalyzerProvider`.
+3. Provide a minimal `.adapter.toml` pointing to the adapter binary and run it with `ckg-conformance adapter check` / `ckg-conformance adapter run`.
 4. Never commit generated scorecards to git.
 
 ---
