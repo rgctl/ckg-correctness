@@ -287,11 +287,16 @@ impl Submission {
         )
     }
 
-    pub fn invocation_site_has_target(&self, caller: &str, call_site: &str, target: &str) -> bool {
+    fn invocation_site_targets(&self, caller: &str, call_site: &str) -> Option<&[String]> {
         self.invocation_sites
             .iter()
-            .find(|s| s.caller == caller && s.call_site == call_site)
-            .is_some_and(|s| s.targets.iter().any(|t| t == target))
+            .find(|site| site.caller == caller && site.call_site == call_site)
+            .map(|site| site.targets.as_slice())
+    }
+
+    pub fn invocation_site_has_target(&self, caller: &str, call_site: &str, target: &str) -> bool {
+        self.invocation_site_targets(caller, call_site)
+            .is_some_and(|targets| targets.iter().any(|candidate| candidate == target))
     }
 }
 
@@ -601,14 +606,22 @@ pub fn evaluate_case(
                 }
                 AssertionKind::InvocationSite => {
                     let cs = entry.call_site.as_deref().unwrap_or("");
-                    if submission.invocation_site_has_target(&entry.caller, cs, target) {
-                        counters.fp_forbidden += 1;
-                        failures.push(format!(
-                            "FP_forbidden (invocation_site): {}@{cs} -> {target}: Candidate",
-                            entry.caller
-                        ));
-                    } else {
-                        counters.tn += 1;
+                    match submission.invocation_site_targets(&entry.caller, cs) {
+                        Some(targets) if targets.contains(target) => {
+                            counters.fp_forbidden += 1;
+                            failures.push(format!(
+                                "FP_forbidden (invocation_site): {}@{cs} -> {target}: Candidate",
+                                entry.caller
+                            ));
+                        }
+                        Some(_) if submission.bodies.contains(target) => counters.tn += 1,
+                        _ => {
+                            counters.analyzed_ok = 0;
+                            failures.push(format!(
+                                "UNAVAILABLE (invocation_site): {}@{cs} -> {target}",
+                                entry.caller
+                            ));
+                        }
                     }
                 }
             }
@@ -672,7 +685,9 @@ fn unanalyzed_counters(fixture: &Fixture) -> Counters {
         c.fn_count += count;
     }
     for entry in &fixture.forbidden_targets {
-        c.tn += entry.targets.len();
+        if entry.kind == AssertionKind::Path {
+            c.tn += entry.targets.len();
+        }
     }
     for entry in &fixture.excluded_targets {
         c.exclusion_missed += entry.targets.len();
@@ -987,7 +1002,26 @@ mod tests {
         let ev = evaluate_case(&fixture, &path_only, &g).unwrap();
         assert_eq!(ev.counters.tp, 0);
         assert_eq!(ev.counters.fn_count, 1);
-        assert_eq!(ev.counters.tn, 1);
+        assert_eq!(ev.counters.tn, 0);
+        assert_eq!(ev.counters.analyzed_ok, 0);
+        assert!(ev.failures.iter().any(|failure| failure.starts_with("UNAVAILABLE")));
+
+        let mut empty_site = path_only.clone();
+        empty_site.invocation_sites.push(InvocationSiteCandidates {
+            caller: "Invoke".into(),
+            call_site: "invoke_cb".into(),
+            targets: Vec::new(),
+        });
+        let empty_graph = empty_site.checked_graph("site").unwrap();
+        let empty_eval = evaluate_case(&fixture, &empty_site, &empty_graph).unwrap();
+        assert_eq!(empty_eval.counters.tn, 1);
+        assert_eq!(empty_eval.counters.fn_count, 1);
+
+        empty_site.bodies.retain(|body| body != "Decoy");
+        let unresolved_graph = empty_site.checked_graph("site").unwrap();
+        let unresolved_eval = evaluate_case(&fixture, &empty_site, &unresolved_graph).unwrap();
+        assert_eq!(unresolved_eval.counters.tn, 0);
+        assert_eq!(unresolved_eval.counters.analyzed_ok, 0);
 
         // Recording exact invocation_site evidence satisfies it cleanly.
         let mut with_site = path_only;
@@ -1026,16 +1060,25 @@ mod tests {
             contracts: BTreeMap::new(),
             conformers: BTreeMap::new(),
             receivers: BTreeMap::new(),
-            forbidden_targets: vec![ForbiddenSite {
-                caller: "Target".into(),
-                kind: AssertionKind::Path,
-                call_site: None,
-                targets: vec!["Invoke".into()],
-            }],
+            forbidden_targets: vec![
+                ForbiddenSite {
+                    caller: "Target".into(),
+                    kind: AssertionKind::Path,
+                    call_site: None,
+                    targets: vec!["Invoke".into()],
+                },
+                ForbiddenSite {
+                    caller: "Invoke".into(),
+                    kind: AssertionKind::InvocationSite,
+                    call_site: Some("invoke_cb".into()),
+                    targets: vec!["Target".into()],
+                },
+            ],
             excluded_targets: Vec::new(),
         };
         let mut cases = BTreeMap::new();
         cases.insert("adapter_fail".into(), fixture.clone());
+        cases.insert("missing_case".into(), fixture.clone());
         cases.insert("analyzer_miss".into(), fixture);
 
         let mut adapter_fail = empty_submission("adapter_fail", vec![]);
@@ -1070,9 +1113,15 @@ mod tests {
         let am = card.items.iter().find(|i| i.id == "analyzer_miss").unwrap();
         assert_eq!(af.status, "adapter_error");
         assert_eq!(af.metrics.analyzed_ok, 0);
+        assert_eq!(af.metrics.tn, 1);
+        let missing = card.items.iter().find(|i| i.id == "missing_case").unwrap();
+        assert_eq!(missing.status, "missing");
+        assert_eq!(missing.metrics.analyzed_ok, 0);
+        assert_eq!(missing.metrics.tn, 1);
         assert!(af.failures.iter().any(|f| f.starts_with("ADAPTER_ERROR:")));
         assert_eq!(am.status, "ok");
-        assert_eq!(am.metrics.analyzed_ok, 1);
+        assert_eq!(am.metrics.analyzed_ok, 0);
+        assert_eq!(am.metrics.tn, 1);
         assert!(am.failures.iter().any(|f| f.starts_with("UNRESOLVED_ENTITY:")));
         assert!(am.failures.iter().any(|f| f.starts_with("FN (unresolved entity):")));
     }

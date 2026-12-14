@@ -86,7 +86,7 @@ cargo run --locked --bin ckg-conformance -- report --merge \
 Point `RGCTL_BIN` at a built `rgctl` binary and pipe `rgctl-adapter` output into `ckg-conformance`:
 
 ```sh
-# Full 53-case Go reachability evaluation
+# Full Go reachability evaluation
 RGCTL_BIN=/path/to/rgctl cargo run --locked --bin rgctl-adapter -- reachability --language go --out /tmp/rgctl_reach.json
 cargo run --locked --bin ckg-conformance -- reachability eval --format json --out /tmp/rgctl_reach.scorecard.json /tmp/rgctl_reach.json
 
@@ -106,7 +106,9 @@ cargo run --locked --bin ckg-conformance -- report --merge \
   --format markdown
 ```
 
-Downstream CI can also call the reusable workflow [.github/workflows/evaluate-adapter.yml](.github/workflows/evaluate-adapter.yml) to generate and publish pinned `(conformance_version, tool_version)` scorecard artifacts.
+The [adapter obligations](adapters/rgctl/OBLIGATIONS.md) document how the public workflow preserves fixture evidence and how to test it with a built binary.
+
+Downstream CI can also call the reusable workflow [.github/workflows/evaluate-adapter.yml](.github/workflows/evaluate-adapter.yml) to generate and publish pinned `(conformance_version, tool_version)` scorecard artifacts. Pass the same pinned CKG ref in `conformance_ref` that you use after `@` in the job’s `uses` field.
 
 Scorecards are generated outputs (never committed as mutable state in git). Analyzer-specific CLI flag tests, internal extraction tests, and persistence tests belong in each analyzer's own repository.
 
