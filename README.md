@@ -11,7 +11,7 @@ Analyzers are evaluated strictly as black boxes through isolated Rust adapter bi
 - **Isolated black-box adapters:** Analyzers communicate with `ckg-conformance` exclusively through versioned JSON files via the [External Adapter SPI](spec/adapter-spi.md) (`.adapter.toml` configs). This repository keeps only the two mathematical adversarial baselines under `adapters/`:
   - `empty-graph-adapter` ([adapters/empty_graph/main.rs](adapters/empty_graph/main.rs)) — adversarial baseline (**0% Recall, 100% Sanity**).
   - `complete-graph-adapter` ([adapters/complete_graph/main.rs](adapters/complete_graph/main.rs)) — adversarial baseline (**100% Recall, 0% Sanity**).
-  - Analyzer-specific adapters live in their own repositories (for example, `rgctl/rgctl-correctness-adapter`) and are loaded via `.adapter.toml`.
+  - Analyzer-specific adapters live in their own repositories (for example, `rgctl/correctness-adapter-rgctl`) and are loaded via `.adapter.toml`.
 
 ### Conformance Tracks
 
@@ -104,15 +104,15 @@ External Rust adapters may optionally depend on the `ckg_conformance` crate and 
 
 ## Evaluate `rgctl` as a Black Box
 
-The standalone `rgctl` adapter lives in [`rgctl/rgctl-correctness-adapter`](https://github.com/rgctl/rgctl-correctness-adapter). Build it there and pass its `rgctl.adapter.toml` to `ckg-conformance`:
+The standalone `rgctl` adapter lives in [`rgctl/correctness-adapter-rgctl`](https://github.com/rgctl/correctness-adapter-rgctl). Build it there and pass its `rgctl.adapter.toml` to `ckg-conformance`:
 
 ```sh
 # Preflight check
-cargo run --locked --bin ckg-conformance -- adapter check ../rgctl-correctness-adapter/rgctl.adapter.toml
+cargo run --locked --bin ckg-conformance -- adapter check ../correctness-adapter-rgctl/rgctl.adapter.toml
 
 # Evaluate all three tracks (cpg, reachability, witness) and emit scorecards
 RGCTL_BIN=/path/to/rgctl cargo run --locked --bin ckg-conformance -- adapter run \
-  ../rgctl-correctness-adapter/rgctl.adapter.toml \
+  ../correctness-adapter-rgctl/rgctl.adapter.toml \
   --language go \
   --out-dir /tmp/scorecards/rgctl
 ```
