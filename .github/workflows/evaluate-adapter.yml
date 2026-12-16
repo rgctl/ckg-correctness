@@ -1,38 +1,44 @@
-name: Evaluate Black-Box Adapter
+name: Evaluate External Black-Box Adapter
 
 on:
   workflow_call:
     inputs:
-      adapter:
-        description: "Adapter binary name in Cargo.toml (e.g. rgctl-adapter, empty-graph-adapter)"
+      adapter_config:
+        description: "Path to .adapter.toml relative to the adapter repository root"
         required: true
+        type: string
+      adapter_repo:
+        description: "GitHub repository (owner/name) hosting the external adapter (defaults to caller repo)"
+        required: false
+        default: ""
+        type: string
+      adapter_ref:
+        description: "Git ref in adapter_repo to check out (defaults to caller ref)"
+        required: false
+        default: ""
+        type: string
+      adapter_build_cmd:
+        description: "Optional build command executed inside the checked-out adapter repository before running"
+        required: false
+        default: ""
         type: string
       language:
         description: "Target language to evaluate"
         required: false
         default: "go"
         type: string
-      analyzer_bin:
-        description: "Explicit path to analyzer executable (exported as RGCTL_BIN when non-empty)"
+      track:
+        description: "Track to evaluate (cpg, reachability, witness, or all)"
         required: false
-        default: ""
-        type: string
-      rgctl_repo:
-        description: "GitHub repository (owner/name) to build rgctl from when rgctl_ref is set"
-        required: false
-        default: "rgctl/rgctl"
-        type: string
-      rgctl_ref:
-        description: "Git ref (branch, tag, SHA, or refs/pull/<N>/head) to build rgctl from; defaults to latest release when analyzer_bin is empty"
-        required: false
-        default: ""
+        default: "all"
         type: string
       conformance_ref:
-        description: "The same pinned ckg-correctness ref used in the workflow call"
-        required: true
+        description: "Optional git ref of ckg-correctness to check out (defaults to workflow ref)"
+        required: false
+        default: ""
         type: string
       conformance_version:
-        description: "Pinned conformance version label (defaults to git short SHA)"
+        description: "Pinned conformance version label (defaults to ckg-correctness git short SHA)"
         required: false
         default: ""
         type: string
@@ -41,44 +47,28 @@ on:
         required: false
         default: "conformance-scorecards"
         type: string
-  workflow_dispatch:
-    inputs:
-      adapter:
-        description: "Adapter binary name"
-        required: true
-        default: "rgctl-adapter"
-        type: string
-      language:
-        description: "Target language"
-        required: false
-        default: "go"
-        type: string
-      rgctl_repo:
-        description: "GitHub repository (owner/name) when building from a PR/branch"
-        required: false
-        default: "rgctl/rgctl"
-        type: string
-      rgctl_ref:
-        description: "Optional git ref to build rgctl from (blank = latest GitHub Release)"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   evaluate:
-    name: Evaluate ${{ inputs.adapter }} (${{ inputs.language || 'go' }})
+    name: Evaluate external adapter (${{ inputs.language || 'go' }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout ckg-correctness
         uses: actions/checkout@v4
         with:
-          repository: rgctl/ckg-correctness
-          ref: ${{ inputs.conformance_ref || github.sha }}
-          persist-credentials: false
+          ref: ${{ inputs.conformance_ref }}
+          path: .ckg-correctness
+
+      - name: Checkout external adapter repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.adapter_repo || github.repository }}
+          ref: ${{ inputs.adapter_ref || github.sha }}
+          path: .adapter
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -88,125 +78,35 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Checkout rgctl source (when rgctl_ref is specified)
-        if: inputs.adapter == 'rgctl-adapter' && inputs.analyzer_bin == '' && inputs.rgctl_ref != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.rgctl_repo || 'rgctl/rgctl' }}
-          ref: ${{ inputs.rgctl_ref }}
-          path: .rgctl-src
+      - name: Build external adapter (if adapter_build_cmd is set)
+        if: inputs.adapter_build_cmd != ''
+        working-directory: .adapter
+        run: ${{ inputs.adapter_build_cmd }}
 
-      - name: Resolve rgctl binary (explicit path, PR ref build, or latest release)
-        if: inputs.adapter == 'rgctl-adapter'
+      - name: Build ckg-conformance and evaluate external adapter via TOML SPI
         env:
-          EXPLICIT_BIN: ${{ inputs.analyzer_bin }}
-          RGCTL_REF: ${{ inputs.rgctl_ref }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -n "${EXPLICIT_BIN}" ]; then
-            echo "RGCTL_BIN=${EXPLICIT_BIN}" >> "$GITHUB_ENV"
-          elif [ -n "${RGCTL_REF}" ]; then
-            (cd .rgctl-src && cargo build --release --locked --bin rgctl)
-            echo "RGCTL_BIN=$PWD/.rgctl-src/target/release/rgctl" >> "$GITHUB_ENV"
-          else
-            mkdir -p /tmp/rgctl-release
-            TAG="$(gh release view --repo rgctl/rgctl --json tagName --jq .tagName)"
-            VER="${TAG#v}"
-            ASSET="rgctl-${VER}-x86_64-unknown-linux-gnu.tar.gz"
-            gh release download "${TAG}" --repo rgctl/rgctl --pattern "${ASSET}" --pattern "SHA256SUMS.txt" --dir /tmp/rgctl-release
-            (cd /tmp/rgctl-release && grep " ${ASSET}\$" SHA256SUMS.txt | sha256sum -c -)
-            tar -xzf "/tmp/rgctl-release/${ASSET}" -C /tmp/rgctl-release
-            BIN="$(find /tmp/rgctl-release -type f -name rgctl -perm -u+x | head -n 1)"
-            test -n "${BIN}"
-            echo "RGCTL_BIN=${BIN}" >> "$GITHUB_ENV"
-          fi
-
-      - name: Detect public reachability capabilities
-        id: capabilities
-        env:
-          ADAPTER: ${{ inputs.adapter }}
-          EXPLICIT_BIN: ${{ inputs.analyzer_bin }}
-          RGCTL_REF: ${{ inputs.rgctl_ref }}
-        run: |
-          witness=true
-          reachability=true
-          if [ "$ADAPTER" = rgctl-adapter ]; then
-            witness=false
-            reachability=false
-            if help=$("$RGCTL_BIN" cpg reachability --help 2>/dev/null); then
-              witness=true
-              if grep -q -- '--at' <<< "$help"; then
-                reachability=true
-              fi
-            fi
-            if { [ -n "$RGCTL_REF" ] || [ -n "$EXPLICIT_BIN" ]; } && [ "$reachability" != true ]; then
-              echo "The configured rgctl must support cpg reachability --at" >&2
-              exit 1
-            fi
-          fi
-          echo "witness=$witness" >> "$GITHUB_OUTPUT"
-          echo "reachability=$reachability" >> "$GITHUB_OUTPUT"
-
-      - name: Verify adapter obligations against the configured rgctl binary
-        if: inputs.adapter == 'rgctl-adapter'
-        env:
-          RUSTFLAGS: "-D warnings"
-          RUN_WITNESS: ${{ steps.capabilities.outputs.witness }}
-          RUN_REACHABILITY: ${{ steps.capabilities.outputs.reachability }}
-        run: |
-          cargo test --locked --bin rgctl-adapter public_cpg_workflow -- --ignored
-          if [ "$RUN_WITNESS" = true ]; then
-            cargo test --locked --bin rgctl-adapter public_witness_workflow -- --ignored
-          fi
-          if [ "$RUN_REACHABILITY" = true ]; then
-            cargo test --locked --bin rgctl-adapter public_reachability_workflow -- --ignored
-            cargo test --locked --bin rgctl-adapter public_callback_call_workflow -- --ignored
-          fi
-
-      - name: Run adapter and evaluate all supported tracks
-        env:
-          RUSTFLAGS: "-D warnings"
-          ADAPTER: ${{ inputs.adapter }}
+          ADAPTER_CONFIG: ${{ inputs.adapter_config }}
           LANG_NAME: ${{ inputs.language || 'go' }}
+          TRACK_SEL: ${{ inputs.track || 'all' }}
           CONF_VER: ${{ inputs.conformance_version }}
-          RUN_WITNESS: ${{ steps.capabilities.outputs.witness }}
-          RUN_REACHABILITY: ${{ steps.capabilities.outputs.reachability }}
         run: |
-          mkdir -p scorecards
+          cd .ckg-correctness
           VER="${CONF_VER:-$(git rev-parse --short HEAD)}"
-          cargo build --release --locked --bin ckg-conformance --bin "$ADAPTER"
-
-          tracks=(cpg)
-          if [ "$RUN_REACHABILITY" = true ]; then tracks+=(reachability); fi
-          if [ "$RUN_WITNESS" = true ]; then tracks+=(witness); fi
-          scorecards=()
-          for track in "${tracks[@]}"; do
-            "./target/release/$ADAPTER" "$track" --language "$LANG_NAME" --out "scorecards/$track.submission.json"
-            ./target/release/ckg-conformance "$track" eval --conformance-version "$VER" --format json --out "scorecards/$track.scorecard.json" "scorecards/$track.submission.json"
-            scorecards+=("scorecards/$track.scorecard.json")
-          done
-
-          report=(--merge "${scorecards[@]}")
-          if [ "${#scorecards[@]}" -eq 1 ]; then
-            report=(--in "${scorecards[0]}")
-          fi
-          ./target/release/ckg-conformance report "${report[@]}" --format json --out scorecards/summary.scorecard.json
-          ./target/release/ckg-conformance report "${report[@]}" --format markdown --out scorecards/summary.scorecard.md
+          cargo build --release --locked --bin ckg-conformance
+          ./target/release/ckg-conformance adapter check "../.adapter/${ADAPTER_CONFIG}"
+          ./target/release/ckg-conformance adapter run "../.adapter/${ADAPTER_CONFIG}" \
+            --root . \
+            --language "${LANG_NAME}" \
+            --track "${TRACK_SEL}" \
+            --conformance-version "${VER}" \
+            --out-dir scorecards
           cat scorecards/summary.scorecard.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "$RUN_REACHABILITY" != true ]; then
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> Invocation-site evaluation requires \`rgctl cpg reachability --at\`." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ "$RUN_WITNESS" != true ]; then
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "> Witness evaluation requires \`rgctl cpg reachability\`." >> "$GITHUB_STEP_SUMMARY"
-          fi
 
       - name: Upload generated scorecard artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name || 'conformance-scorecards' }}
           path: |
-            scorecards/*.scorecard.json
-            scorecards/*.scorecard.md
+            .ckg-correctness/scorecards/*.scorecard.json
+            .ckg-correctness/scorecards/*.scorecard.md
           retention-days: 30

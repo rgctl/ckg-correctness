@@ -461,6 +461,7 @@ pub fn evaluate_cpg(
 
     let mut overall = Counters::default();
     let mut tier_counters: BTreeMap<String, Counters> = BTreeMap::new();
+    let mut family_counters: BTreeMap<String, Counters> = BTreeMap::new();
     let mut items = Vec::new();
 
     for contract_id in &matrix.applicable {
@@ -635,6 +636,10 @@ pub fn evaluate_cpg(
             .entry(contract.tier.clone())
             .or_default()
             .merge(&c);
+        family_counters
+            .entry(contract.family.clone())
+            .or_default()
+            .merge(&c);
         items.push(ItemScore {
             id: contract_id.clone(),
             tier: contract.tier.clone(),
@@ -648,6 +653,10 @@ pub fn evaluate_cpg(
         .into_iter()
         .map(|(tier, counters)| (tier, counters.metrics()))
         .collect();
+    let by_family = family_counters
+        .into_iter()
+        .map(|(family, counters)| (family, counters.metrics()))
+        .collect();
 
     Ok(Scorecard {
         schema_version: 1,
@@ -658,6 +667,7 @@ pub fn evaluate_cpg(
         tool: submission.tool.clone(),
         overall: overall.metrics(),
         by_tier,
+        by_family,
         items,
     })
 }

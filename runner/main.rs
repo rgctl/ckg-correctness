@@ -1,26 +1,33 @@
 use ckg_conformance::{
+    adapter::AdapterConfig,
     cpg::{evaluate_cpg, validate_cpg_corpora, CpgSubmission},
     matrix::Registry,
     reachability::{check, evaluate_bundle, load_manifest, ReachabilityBundle, Submission},
-    report::{detect_conformance_version, MergedScorecard, Scorecard},
+    report::{detect_conformance_version, ComparisonReport, MergedScorecard, Scorecard},
     witness::{evaluate_witness, load_witness_manifest, WitnessSubmission},
 };
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static RUNNER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn usage() -> &'static str {
     "usage:\n  \
      ckg-conformance validate [--root DIR]\n  \
+     ckg-conformance adapter check ADAPTER.toml\n  \
+     ckg-conformance adapter run ADAPTER.toml [--root DIR] [--language LANG] [--track cpg|reachability|witness|all] [--conformance-version VER] [--format json|markdown] [--out-dir DIR] [--assert-baseline empty|complete]\n  \
      ckg-conformance cpg eval [--root DIR] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] SUBMISSION.json\n  \
      ckg-conformance reachability check [--manifest FILE] CASE SUBMISSION.json\n  \
      ckg-conformance reachability assess [--manifest FILE] CASE SUBMISSION.json FROM TO\n  \
      ckg-conformance reachability eval [--root DIR] [--manifest FILE] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] BUNDLE.json\n  \
      ckg-conformance witness eval [--root DIR] [--traces FILE] [--conformance-version VER] [--format json|markdown] [--out FILE] [--assert-baseline empty|complete] SUBMISSION.json\n  \
      ckg-conformance report --in SCORECARD.json [--format markdown|json] [--out FILE]\n  \
-     ckg-conformance report --merge SCORECARD1.json SCORECARD2.json... [--format markdown|json] [--out FILE]"
+     ckg-conformance report --merge SCORECARD1.json SCORECARD2.json... [--format markdown|json] [--out FILE]\n  \
+     ckg-conformance report --compare SCORECARD1.json SCORECARD2.json... [--format markdown|json] [--out FILE]"
 }
 
 fn write_or_print(rendered: &str, out_path: Option<&Path>) -> Result<(), String> {
@@ -364,9 +371,219 @@ fn cmd_witness(args: &[String]) -> Result<(), String> {
     emit_scorecard(&scorecard, &format, out_path.as_deref(), baseline.as_deref())
 }
 
+fn cmd_adapter(args: &[String]) -> Result<(), String> {
+    let [sub, rest @ ..] = args else {
+        return Err(usage().into());
+    };
+    match sub.as_str() {
+        "check" => {
+            let [file] = rest else {
+                return Err(usage().into());
+            };
+            let cfg = AdapterConfig::load(Path::new(file))?;
+            let bin = cfg.resolve_binary()?;
+            let ver = cfg.version.as_deref().unwrap_or("(from submission)");
+            println!(
+                "ok: adapter {:?} version={} binary={} tracks={:?}",
+                cfg.name,
+                ver,
+                bin.display(),
+                cfg.tracks
+            );
+            Ok(())
+        }
+        "run" => {
+            let mut root = PathBuf::from(".");
+            let mut language = "go".to_string();
+            let mut track_sel = "all".to_string();
+            let mut format = "markdown".to_string();
+            let mut out_dir: Option<PathBuf> = None;
+            let mut baseline: Option<String> = None;
+            let mut conformance_version: Option<String> = None;
+            let mut positional = Vec::new();
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--root" => {
+                        i += 1;
+                        root = PathBuf::from(rest.get(i).ok_or("--root requires a path")?);
+                    }
+                    "--language" => {
+                        i += 1;
+                        language = rest.get(i).ok_or("--language requires a value")?.clone();
+                    }
+                    "--track" => {
+                        i += 1;
+                        track_sel = rest.get(i).ok_or("--track requires a value")?.clone();
+                    }
+                    "--conformance-version" => {
+                        i += 1;
+                        conformance_version = Some(
+                            rest.get(i)
+                                .ok_or("--conformance-version requires a value")?
+                                .clone(),
+                        );
+                    }
+                    "--format" => {
+                        i += 1;
+                        format = rest.get(i).ok_or("--format requires a value")?.clone();
+                    }
+                    "--out-dir" => {
+                        i += 1;
+                        out_dir = Some(PathBuf::from(
+                            rest.get(i).ok_or("--out-dir requires a path")?,
+                        ));
+                    }
+                    "--assert-baseline" => {
+                        i += 1;
+                        baseline = Some(
+                            rest.get(i)
+                                .ok_or("--assert-baseline requires empty|complete")?
+                                .clone(),
+                        );
+                    }
+                    other if other.starts_with("--") => {
+                        return Err(format!("unknown option {other:?}\n{}", usage()));
+                    }
+                    other => positional.push(other),
+                }
+                i += 1;
+            }
+            let [file] = positional.as_slice() else {
+                return Err(usage().into());
+            };
+            if !matches!(format.as_str(), "json" | "markdown") {
+                return Err(format!("unknown format {format:?} (expected json|markdown)"));
+            }
+
+            let cfg = AdapterConfig::load(Path::new(file))?;
+            cfg.validate_language(&language)?;
+            let registry = Registry::load(&root)?;
+            let archetype = registry
+                .languages
+                .get(&language)
+                .map(|m| m.archetype.as_str())
+                .ok_or_else(|| format!("unknown language {language:?} in spec/matrix.toml"))?;
+            let ver = conformance_version.unwrap_or_else(|| detect_conformance_version(&root));
+
+            let tracks: Vec<String> = if track_sel == "all" {
+                cfg.tracks.clone()
+            } else {
+                if !cfg.supports_track(&track_sel) {
+                    return Err(format!(
+                        "adapter {:?} does not declare support for track {track_sel:?} (declared: {:?})",
+                        cfg.name, cfg.tracks
+                    ));
+                }
+                vec![track_sel]
+            };
+
+            let seq = RUNNER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let tmp_dir = env::temp_dir().join(format!(
+                "ckg-adapter-run-{}-{seq}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&tmp_dir)
+                .map_err(|e| format!("creating {}: {e}", tmp_dir.display()))?;
+
+            let run_result = (|| -> Result<Vec<Scorecard>, String> {
+                let mut cards = Vec::with_capacity(tracks.len());
+                for track in &tracks {
+                    let sub_path = match &out_dir {
+                        Some(dir) => dir.join(format!("{track}.submission.json")),
+                        None => tmp_dir.join(format!("{track}.submission.json")),
+                    };
+                    cfg.invoke_track(track, &root, &language, &sub_path)?;
+                    let raw = fs::read(&sub_path)
+                        .map_err(|e| format!("reading {}: {e}", sub_path.display()))?;
+
+                    let card = match track.as_str() {
+                        "cpg" => {
+                            let mut sub: CpgSubmission = serde_json::from_slice(&raw)
+                                .map_err(|e| format!("parsing {}: {e}", sub_path.display()))?;
+                            cfg.reconcile_tool_info(&mut sub.tool)?;
+                            evaluate_cpg(&root, &registry, &sub, &ver)?
+                        }
+                        "reachability" => {
+                            let mut bundle: ReachabilityBundle = serde_json::from_slice(&raw)
+                                .map_err(|e| format!("parsing {}: {e}", sub_path.display()))?;
+                            cfg.reconcile_tool_info(&mut bundle.tool)?;
+                            let manifest_path = root
+                                .join("corpora/reachability")
+                                .join(&language)
+                                .join("expectations.json");
+                            let cases = load_manifest(&manifest_path)?;
+                            evaluate_bundle(&cases, &bundle, archetype, &ver)?
+                        }
+                        "witness" => {
+                            let mut sub: WitnessSubmission = serde_json::from_slice(&raw)
+                                .map_err(|e| format!("parsing {}: {e}", sub_path.display()))?;
+                            cfg.reconcile_tool_info(&mut sub.tool)?;
+                            let traces_path = root
+                                .join("corpora/witnesses")
+                                .join(&language)
+                                .join("traces.json");
+                            let suites = load_witness_manifest(&root, &traces_path)?;
+                            evaluate_witness(&suites, &sub, archetype, &ver)?
+                        }
+                        other => return Err(format!("unsupported track {other:?}")),
+                    };
+
+                    if let Some(kind) = baseline.as_deref() {
+                        card.assert_baseline(kind)?;
+                    }
+                    if let Some(dir) = &out_dir {
+                        let json_out = dir.join(format!("{track}.scorecard.json"));
+                        let md_out = dir.join(format!("{track}.scorecard.md"));
+                        let json_str =
+                            serde_json::to_string_pretty(&card).map_err(|e| e.to_string())?;
+                        write_or_print(&json_str, Some(&json_out))?;
+                        write_or_print(&card.render_markdown(), Some(&md_out))?;
+                    }
+                    cards.push(card);
+                }
+                Ok(cards)
+            })();
+
+            let _ = fs::remove_dir_all(&tmp_dir);
+            let cards = run_result?;
+
+            if cards.len() == 1 {
+                let card = &cards[0];
+                if let Some(dir) = &out_dir {
+                    let json_str =
+                        serde_json::to_string_pretty(card).map_err(|e| e.to_string())?;
+                    write_or_print(&json_str, Some(&dir.join("summary.scorecard.json")))?;
+                    write_or_print(
+                        &card.render_markdown(),
+                        Some(&dir.join("summary.scorecard.md")),
+                    )?;
+                } else {
+                    emit_scorecard(card, &format, None, None)?;
+                }
+            } else {
+                let merged = MergedScorecard::from_scorecards(cards)?;
+                let json_str =
+                    serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
+                let md_str = merged.render_markdown();
+                if let Some(dir) = &out_dir {
+                    write_or_print(&json_str, Some(&dir.join("summary.scorecard.json")))?;
+                    write_or_print(&md_str, Some(&dir.join("summary.scorecard.md")))?;
+                } else {
+                    let rendered = if format == "json" { json_str } else { md_str };
+                    write_or_print(&rendered, None)?;
+                }
+            }
+            Ok(())
+        }
+        other => Err(format!("unknown adapter subcommand {other:?}\n{}", usage())),
+    }
+}
+
 fn cmd_report(args: &[String]) -> Result<(), String> {
     let mut input: Option<PathBuf> = None;
     let mut merge_inputs: Vec<PathBuf> = Vec::new();
+    let mut compare_inputs: Vec<PathBuf> = Vec::new();
     let mut format = "markdown".to_string();
     let mut out_path: Option<PathBuf> = None;
     let mut i = 0;
@@ -387,6 +604,17 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
                 }
                 continue;
             }
+            "--compare" => {
+                i += 1;
+                while i < args.len() && !args[i].starts_with("--") {
+                    compare_inputs.push(PathBuf::from(&args[i]));
+                    i += 1;
+                }
+                if compare_inputs.len() < 2 {
+                    return Err("--compare requires at least two scorecard JSON paths".into());
+                }
+                continue;
+            }
             "--format" => {
                 i += 1;
                 format = args.get(i).ok_or("--format requires a value")?.clone();
@@ -398,6 +626,23 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
             other => return Err(format!("unexpected argument {other:?}\n{}", usage())),
         }
         i += 1;
+    }
+
+    if !compare_inputs.is_empty() {
+        let mut cards = Vec::new();
+        for path in &compare_inputs {
+            let raw = fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+            let card: Scorecard = serde_json::from_slice(&raw)
+                .map_err(|e| format!("parsing {}: {e}", path.display()))?;
+            cards.push(card);
+        }
+        let comparison = ComparisonReport::from_scorecards(cards)?;
+        let rendered = match format.as_str() {
+            "json" => serde_json::to_string_pretty(&comparison).map_err(|e| e.to_string())?,
+            "markdown" => comparison.render_markdown(),
+            other => return Err(format!("unknown format {other:?} (expected json|markdown)")),
+        };
+        return write_or_print(&rendered, out_path.as_deref());
     }
 
     if !merge_inputs.is_empty() {
@@ -417,7 +662,8 @@ fn cmd_report(args: &[String]) -> Result<(), String> {
         return write_or_print(&rendered, out_path.as_deref());
     }
 
-    let in_path = input.ok_or_else(|| format!("--in or --merge is required\n{}", usage()))?;
+    let in_path =
+        input.ok_or_else(|| format!("--in, --merge, or --compare is required\n{}", usage()))?;
     let raw = fs::read(&in_path).map_err(|e| format!("reading {}: {e}", in_path.display()))?;
     let scorecard: Scorecard =
         serde_json::from_slice(&raw).map_err(|e| format!("parsing {}: {e}", in_path.display()))?;
@@ -431,6 +677,7 @@ fn run() -> Result<(), String> {
     };
     match cmd.as_str() {
         "validate" => cmd_validate(rest),
+        "adapter" => cmd_adapter(rest),
         "cpg" => cmd_cpg(rest),
         "reachability" => cmd_reachability(rest),
         "witness" => cmd_witness(rest),

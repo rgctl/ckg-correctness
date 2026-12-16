@@ -8,10 +8,10 @@ Analyzers are evaluated strictly as black boxes through isolated Rust adapter bi
 
 - **Impartial core (`runner/`, `spec/`):** Defines schemas, contracts, the 24-language matrix, and the `ckg-conformance` evaluator. CI enforces zero references to `rgctl` inside `runner/`, `spec/` contracts/schemas, or `toolchains/`.
 - **Compiler validation (`toolchains/`):** Independent `go-toolchain-validate` binary ([toolchains/go/validate.rs](toolchains/go/validate.rs)) + `go/types` oracle ([toolchains/go/oracle/main.go](toolchains/go/oracle/main.go)) + hermetic OCI [Containerfile](toolchains/go/Containerfile).
-- **Isolated black-box adapters (`adapters/`):** Separate `[[bin]]` targets communicating with `ckg-conformance` exclusively via versioned JSON files:
+- **Isolated black-box adapters:** Analyzers communicate with `ckg-conformance` exclusively through versioned JSON files via the [External Adapter SPI](spec/adapter-spi.md) (`.adapter.toml` configs). This repository keeps only the two mathematical adversarial baselines under `adapters/`:
   - `empty-graph-adapter` ([adapters/empty_graph/main.rs](adapters/empty_graph/main.rs)) — adversarial baseline (**0% Recall, 100% Sanity**).
   - `complete-graph-adapter` ([adapters/complete_graph/main.rs](adapters/complete_graph/main.rs)) — adversarial baseline (**100% Recall, 0% Sanity**).
-  - `rgctl-adapter` ([adapters/rgctl/main.rs](adapters/rgctl/main.rs)) — the **only** file in this repository aware of the `rgctl` CLI.
+  - Analyzer-specific adapters live in their own repositories (for example, `rgctl/correctness-adapter-rgctl`) and are loaded via `.adapter.toml`.
 
 ### Conformance Tracks
 
@@ -81,34 +81,43 @@ cargo run --locked --bin ckg-conformance -- report --merge \
   --format markdown
 ```
 
-## Evaluate `rgctl` as a Black Box
+## External Adapter SPI (TOML-Loaded Adapters)
 
-Point `RGCTL_BIN` at a built `rgctl` binary and pipe `rgctl-adapter` output into `ckg-conformance`:
+Any external analyzer adapter (hosted in its own public or internal repository) can be loaded via a minimal `.adapter.toml` config following [spec/adapter-spi.md](spec/adapter-spi.md):
 
 ```sh
-# Full Go reachability evaluation
-RGCTL_BIN=/path/to/rgctl cargo run --locked --bin rgctl-adapter -- reachability --language go --out /tmp/rgctl_reach.json
-cargo run --locked --bin ckg-conformance -- reachability eval --format json --out /tmp/rgctl_reach.scorecard.json /tmp/rgctl_reach.json
+# Validate adapter TOML config and executable
+cargo run --locked --bin ckg-conformance -- adapter check path/to/tool.adapter.toml
 
-# Batched Go CPG evaluation (requires `rgctl cpg export` with CFG + PDG + Call edges)
-RGCTL_BIN=/path/to/rgctl cargo run --locked --bin rgctl-adapter -- cpg --language go --out /tmp/rgctl_cpg.json
-cargo run --locked --bin ckg-conformance -- cpg eval --format json --out /tmp/rgctl_cpg.scorecard.json /tmp/rgctl_cpg.json
+# Run all declared tracks and emit per-track + merged scorecards
+cargo run --locked --bin ckg-conformance -- adapter run path/to/tool.adapter.toml \
+  --language go --out-dir /tmp/scorecards/tool
 
-# Dynamic witness recall (Phase 2 separate track)
-RGCTL_BIN=/path/to/rgctl cargo run --locked --bin rgctl-adapter -- witness --language go --out /tmp/rgctl_witness.json
-cargo run --locked --bin ckg-conformance -- witness eval --format json --out /tmp/rgctl_witness.scorecard.json /tmp/rgctl_witness.json
-
-# Merge all three tracks into one Markdown summary
-cargo run --locked --bin ckg-conformance -- report --merge \
-  /tmp/rgctl_cpg.scorecard.json \
-  /tmp/rgctl_reach.scorecard.json \
-  /tmp/rgctl_witness.scorecard.json \
+# Compare multiple adapters side-by-side (including per-family CPG breakdown)
+cargo run --locked --bin ckg-conformance -- report --compare \
+  /tmp/scorecards/tool_a/cpg.scorecard.json \
+  /tmp/scorecards/tool_b/cpg.scorecard.json \
   --format markdown
 ```
 
-The [adapter obligations](adapters/rgctl/OBLIGATIONS.md) document how the public workflow preserves fixture evidence and how to test it with a built binary.
+External Rust adapters may optionally depend on the `ckg_conformance` crate and implement `ckg_conformance::spi::AnalyzerProvider`.
 
-Downstream CI can also call the reusable workflow [.github/workflows/evaluate-adapter.yml](.github/workflows/evaluate-adapter.yml) to generate and publish pinned `(conformance_version, tool_version)` scorecard artifacts. Pass the same pinned CKG ref in `conformance_ref` that you use after `@` in the job’s `uses` field.
+## Evaluate `rgctl` as a Black Box
+
+The standalone `rgctl` adapter lives in [`rgctl/correctness-adapter-rgctl`](https://github.com/rgctl/correctness-adapter-rgctl). Build it there and pass its `rgctl.adapter.toml` to `ckg-conformance`:
+
+```sh
+# Preflight check
+cargo run --locked --bin ckg-conformance -- adapter check ../correctness-adapter-rgctl/rgctl.adapter.toml
+
+# Evaluate all three tracks (cpg, reachability, witness) and emit scorecards
+RGCTL_BIN=/path/to/rgctl cargo run --locked --bin ckg-conformance -- adapter run \
+  ../correctness-adapter-rgctl/rgctl.adapter.toml \
+  --language go \
+  --out-dir /tmp/scorecards/rgctl
+```
+
+Downstream CI can also call the reusable workflow [.github/workflows/evaluate-adapter.yml](.github/workflows/evaluate-adapter.yml) with any external `.adapter.toml` to generate and publish pinned `(conformance_version, tool_version)` scorecard artifacts. Pass the same pinned CKG ref in `conformance_ref` that you use after `@` in the job’s `uses` field.
 
 Scorecards are generated outputs (never committed as mutable state in git). Analyzer-specific CLI flag tests, internal extraction tests, and persistence tests belong in each analyzer's own repository.
 

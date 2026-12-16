@@ -4,8 +4,8 @@ This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnosti
 
 ## 1. Non-Negotiable Correctness & Isolation Invariants
 
-1. **Strict impartiality:** `runner/`, `spec/canonical_graph.schema.json`, `spec/dynamic_witness.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/`, and `toolchains/` **MUST NOT** reference `rgctl` or any other specific analyzer (enforced in CI via `grep`).
-2. **Black-box adapters only:** Any analyzer-specific logic lives exclusively in its isolated `[[bin]]` under `adapters/<tool>/main.rs` and communicates with `ckg-conformance` solely through versioned JSON files.
+1. **Strict impartiality:** `runner/`, `spec/canonical_graph.schema.json`, `spec/dynamic_witness.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/`, `spec/adapter-spi.md`, `toolchains/`, and `adapters/` **MUST NOT** reference `rgctl` or any other specific analyzer (enforced in CI via `grep`).
+2. **External black-box adapters only:** Any analyzer-specific adapter lives in its own external repository (e.g., `rgctl/correctness-adapter-rgctl`), plugs into `ckg-conformance` via a minimal `.adapter.toml` config ([spec/adapter-spi.md](spec/adapter-spi.md)), and communicates solely through versioned JSON files. Only `empty-graph-adapter` and `complete-graph-adapter` live under `adapters/`.
 3. **Never add tool-specific `xfail`s or `known_gaps`:** `spec/matrix.toml` permits only tool-agnostic `applicable` and `not_applicable` states. Unmet analyzer capabilities must remain transparently visible in generated scorecards.
 4. **Never weaken anti-gaming controls:** Every CPG spec and every reachability case **must** include both positive (`MUST_EXIST`) and negative (`MUST_NOT_EXIST` / `forbidden_targets`) assertions that defeat `empty-graph-adapter` (0% Recall, 100% Sanity) and `complete-graph-adapter` (100% Recall, 0% Sanity).
 5. **Never commit generated scorecards or local `openspec/` plans:** Scorecards (`scorecards/`, `*.scorecard.json`, `*.scorecard.md`) and `/openspec/` are local/CI artifacts (listed in `.gitignore`), never committed git state.
@@ -27,7 +27,7 @@ This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnosti
 | `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` |
 | `runner/` | Impartial `ckg_conformance` library (`lib.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
 | `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `oracle/main.go`) |
-| `adapters/` | Isolated `empty-graph-adapter`, `complete-graph-adapter`, and black-box `rgctl-adapter` |
+| `adapters/` | Mathematical adversarial baselines (`empty-graph-adapter`, `complete-graph-adapter`) |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the exact spec-authoring rules and fixture templates.
 
@@ -37,7 +37,7 @@ Run these checks before finishing any code or corpus change:
 
 ```sh
 # 1. Isolation check (must exit 0 with no matches)
-! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/
+! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/
 
 # 2. Strict Rust build & tests
 RUSTFLAGS="-D warnings" cargo test --locked

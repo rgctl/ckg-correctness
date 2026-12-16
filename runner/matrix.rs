@@ -19,6 +19,7 @@ pub const VALID_ARCHETYPES: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Contract {
     pub tier: String,
+    pub family: String,
 }
 
 #[derive(Debug, Clone)]
@@ -93,7 +94,7 @@ impl Registry {
                 }
             }
             let _description = require_str(table, "description", section)?;
-            contracts.insert(id.to_string(), Contract { tier });
+            contracts.insert(id.to_string(), Contract { tier, family });
         }
         if contracts.is_empty() {
             return Err("spec/contracts.toml defines no contracts".into());

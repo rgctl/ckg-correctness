@@ -25,10 +25,6 @@ path = "adapters/empty_graph/main.rs"
 name = "complete-graph-adapter"
 path = "adapters/complete_graph/main.rs"
 
-[[bin]]
-name = "rgctl-adapter"
-path = "adapters/rgctl/main.rs"
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

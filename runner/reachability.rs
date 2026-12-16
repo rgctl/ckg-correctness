@@ -768,6 +768,7 @@ pub fn evaluate_bundle(
         tool: bundle.tool.clone(),
         overall: overall.metrics(),
         by_tier,
+        by_family: BTreeMap::new(),
         items,
     })
 }
