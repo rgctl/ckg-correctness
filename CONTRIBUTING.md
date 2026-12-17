@@ -2,7 +2,7 @@
 
 This guide answers **"what test do I write, where does it go, and how do I verify it?"** in 30 seconds.
 
-`ckg-correctness` is an **impartial, tool-agnostic** conformance repository aligned with [rgctl/rgctl#293](https://github.com/rgctl/rgctl/issues/293). It never depends on analyzer internals and evaluates every analyzer strictly as a black box.
+`ckg-correctness` is an **impartial, tool-agnostic** conformance repository aligned with [rgctl/rgctl#293](https://github.com/rgctl/rgctl/issues/293). It never depends on analyzer internals and evaluates every analyzer strictly as a black box. For the full system diagram, evaluation flow, and scoring model, see [docs/architecture.md](docs/architecture.md).
 
 ---
 
@@ -13,7 +13,7 @@ This guide answers **"what test do I write, where does it go, and how do I verif
 | **CFG, PDG (data/control dep), Call, or declarative DAG semantics** for a language construct | `corpora/cpg/<lang>/` (single-file `@site` / `@assert` spec) | Raw basic-block counts, tool-specific AST node names, or `xfail` overrides |
 | **Conservative runtime call reachability** across build tags, `cgo`, cross-builds, omitted dependencies, or interface/closure/reflection boundaries | `corpora/reachability/<lang>/` + `expectations.json` | Tool-specific `known_gaps` allowlists or white-box snapshot assertions |
 | **Analyzer internals** (snapshot persistence, spill/compaction, incremental updates, caching, CLI flags/JSON surface, performance/RSS) | The analyzer's own repository (e.g., `rgctl/rgctl`) | Do **not** add analyzer-internal tests to `ckg-correctness` |
-| **Evaluating an analyzer** against this repo | `adapters/<tool>/main.rs` (isolated `[[bin]]` emitting versioned JSON) | Never import or reference any analyzer inside `runner/`, `spec/`, or `toolchains/` |
+| **Evaluating an analyzer** against this repo | External repository + `<tool>.adapter.toml` ([spec/adapter-spi.md](spec/adapter-spi.md)); only `empty-graph-adapter` and `complete-graph-adapter` live under `adapters/` | Never import or reference any analyzer inside `runner/`, `spec/`, `toolchains/`, or `adapters/` |
 
 ---
 
@@ -98,7 +98,7 @@ Run all checks locally before opening a PR (mirrors [.github/workflows/ci.yml](.
 
 ```sh
 # 1. Isolation gate (must return 0 matches)
-! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ toolchains/
+! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/
 
 # 2. Rust tests and warning-free build of all binaries
 RUSTFLAGS="-D warnings" cargo test --locked
@@ -110,15 +110,20 @@ cargo run --locked --bin ckg-conformance -- validate
 # 4. Validate Go reachability & CPG corpora with the Go compiler
 cargo run --locked --bin go-toolchain-validate
 
-# 5. Verify adversarial baselines on both tracks
+# 5. Verify adversarial baselines across all three tracks (cpg, reachability, witness)
 cargo run --locked --bin empty-graph-adapter -- cpg --language go --out /tmp/e_cpg.json
 cargo run --locked --bin complete-graph-adapter -- cpg --language go --out /tmp/c_cpg.json
 cargo run --locked --bin empty-graph-adapter -- reachability --language go --out /tmp/e_reach.json
 cargo run --locked --bin complete-graph-adapter -- reachability --language go --out /tmp/c_reach.json
+cargo run --locked --bin empty-graph-adapter -- witness --language go --out /tmp/e_witness.json
+cargo run --locked --bin complete-graph-adapter -- witness --language go --out /tmp/c_witness.json
 cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty /tmp/e_cpg.json > /dev/null
 cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete /tmp/c_cpg.json > /dev/null
 cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty /tmp/e_reach.json > /dev/null
 cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete /tmp/c_reach.json > /dev/null
+cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty /tmp/e_witness.json > /dev/null
+cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete /tmp/c_witness.json > /dev/null
+rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json /tmp/e_witness.json /tmp/c_witness.json
 ```
 
 ### Commit Policy

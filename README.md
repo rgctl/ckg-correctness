@@ -2,7 +2,9 @@
 
 Standalone, impartial, tool-agnostic conformance repository for code-graph analyzers (aligned with [rgctl/rgctl#293](https://github.com/rgctl/rgctl/issues/293)).
 
-Analyzers are evaluated strictly as black boxes through isolated Rust adapter binaries under `adapters/` emitting versioned JSON submissions checked by the impartial `ckg-conformance` runner. The conformance stack requires only **Rust** and the target language compiler (**Go 1.24+**).
+Analyzers are evaluated strictly as black boxes through external adapters ([spec/adapter-spi.md](spec/adapter-spi.md)) emitting versioned JSON submissions checked by the impartial `ckg-conformance` runner. The conformance stack requires only **Rust** and the target language compiler (**Go 1.24+**).
+
+See [docs/architecture.md](docs/architecture.md) for the full system architecture, end-to-end evaluation flow, scoring formulas, and 5-layer verification pipeline.
 
 ## Architecture & Isolation
 
@@ -23,7 +25,7 @@ Analyzers are evaluated strictly as black boxes through isolated Rust adapter bi
 
 2. **Conservative Runtime Reachability Soundness (`reachability`)**
    - [Generic proof](spec/reachability/proofs/runtime-reachability.md), [Go obligations](spec/reachability/proofs/languages/go.md), [submission format](spec/reachability/format.md), and [submission schema](spec/reachability/submission.schema.json).
-   - Multi-file build-boundary corpus under [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) (53 Go configurations: 51 native + 2 cross-builds, tagged `L1`/`L2`/`L3` with `forbidden_targets` negative controls).
+   - Multi-file build-boundary corpus under [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) (117 Go configurations: 115 native + 2 cross-builds, tagged `L1`/`L2`/`L3` with `forbidden_targets` negative controls).
 
 3. **Dynamic Witness Recall (`dynamic_witness`, Phase 2 — separate track)**
    - [Dynamic witness schema v1](spec/dynamic_witness.schema.json) and traced Go execution manifest under [corpora/witnesses/go/traces.json](corpora/witnesses/go/traces.json) (15 witness suites), scored independently of static CFG/PDG/Sanity.
@@ -40,7 +42,7 @@ RUSTFLAGS="-D warnings" cargo build --locked --bins
 # 2. Validate schemas, contracts, 24-language matrix, construct coverage, and corpora
 cargo run --locked --bin ckg-conformance -- validate
 
-# 3. Validate Go reachability (53 configs) and Go CPG (30 specs) with the Go compiler
+# 3. Validate Go reachability (117 configs) and Go CPG (30 specs) with the Go compiler
 cargo run --locked --bin go-toolchain-validate
 # Or hermetically inside the pinned OCI container (requires docker or podman):
 cargo run --locked --bin go-toolchain-validate -- --container
