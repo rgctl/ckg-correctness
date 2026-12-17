@@ -21,15 +21,17 @@ This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnosti
 
 | Path | Ownership |
 | --- | --- |
+| `docs/architecture.md` | System architecture, end-to-end evaluation flow, scoring model, and 5-layer verification pipeline |
 | `spec/canonical_graph.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/` | #293 CPG conformance contract, 24-language matrix, and construct catalogs |
 | `spec/reachability/` | Conservative runtime reachability schema, format, and proof documents |
 | `corpora/cpg/<lang>/` | Single-file `@site` / `@assert` CPG specs (currently Go; other languages deferred until Go is proven) |
 | `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` |
-| `runner/` | Impartial `ckg_conformance` library (`lib.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
+| `corpora/witnesses/<lang>/` | Dynamically traced runtime witness suites (`traces.json`, scored independently of static Sanity) |
+| `runner/` | Impartial `ckg_conformance` library (`lib.rs`, `spi.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
 | `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `oracle/main.go`) |
 | `adapters/` | Mathematical adversarial baselines (`empty-graph-adapter`, `complete-graph-adapter`) |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the exact spec-authoring rules and fixture templates.
+See [docs/architecture.md](docs/architecture.md) for the full architecture and evaluation flow, and [CONTRIBUTING.md](CONTRIBUTING.md) for spec-authoring rules and fixture templates.
 
 ## 4. Mandatory Verification Before Completing Work
 
@@ -49,16 +51,20 @@ cargo run --locked --bin ckg-conformance -- validate
 # 4. Compiler & witness validation (Go)
 cargo run --locked --bin go-toolchain-validate
 
-# 5. Adversarial baselines on both tracks
+# 5. Adversarial baselines across all three tracks (cpg, reachability, witness)
 cargo run --locked --bin empty-graph-adapter -- cpg --language go --out /tmp/e_cpg.json
 cargo run --locked --bin complete-graph-adapter -- cpg --language go --out /tmp/c_cpg.json
 cargo run --locked --bin empty-graph-adapter -- reachability --language go --out /tmp/e_reach.json
 cargo run --locked --bin complete-graph-adapter -- reachability --language go --out /tmp/c_reach.json
+cargo run --locked --bin empty-graph-adapter -- witness --language go --out /tmp/e_witness.json
+cargo run --locked --bin complete-graph-adapter -- witness --language go --out /tmp/c_witness.json
 cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty /tmp/e_cpg.json > /dev/null
 cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete /tmp/c_cpg.json > /dev/null
 cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty /tmp/e_reach.json > /dev/null
 cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete /tmp/c_reach.json > /dev/null
-rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json
+cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty /tmp/e_witness.json > /dev/null
+cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete /tmp/c_witness.json > /dev/null
+rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json /tmp/e_witness.json /tmp/c_witness.json
 ```
 
 If you modify files under `openspec/`, also run:
