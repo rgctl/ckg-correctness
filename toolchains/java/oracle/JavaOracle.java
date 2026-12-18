@@ -364,6 +364,24 @@ public final class JavaOracle {
 
                             typeStack.push(name);
                             super.visitClass(node, p);
+                            if (elem instanceof TypeElement te && te.getKind() == ElementKind.RECORD) {
+                                long cStart = positions.getStartPosition(cu, node);
+                                long cEnd = positions.getEndPosition(cu, node);
+                                if (cStart >= 0 && cEnd >= 0) {
+                                    int startByte = charOffsetToByteOffset(content, cStart);
+                                    int endByte = charOffsetToByteOffset(content, cEnd);
+                                    int line = (int) lineMap.getLineNumber(cStart);
+                                    Map<String, Integer> overloads = countMethodOverloads(te);
+                                    for (RecordComponentElement rce : te.getRecordComponents()) {
+                                        ExecutableElement acc = rce.getAccessor();
+                                        if (acc != null && !methodBodyNames.containsKey(acc)) {
+                                            String accName = buildMethodName(name, acc, overloads);
+                                            methodBodyNames.put(acc, accName);
+                                            bodies.add(new Body(accName, relFile, startByte, endByte, line, false, false));
+                                        }
+                                    }
+                                }
+                            }
                             typeStack.pop();
                             return null;
                         }
