@@ -100,6 +100,7 @@ pub struct AnalysisContext<'a> {
     pub work_dir: &'a Path,
     pub language: &'a str,
     pub build_tags: &'a str,
+    pub lang_version: Option<u32>,
     pub env: &'a BTreeMap<String, String>,
     pub repo_root: &'a Path,
 }
@@ -262,17 +263,27 @@ pub fn byte_offset_to_line(source: &[u8], offset: usize) -> usize {
     source[..end].iter().filter(|&&b| b == b'\n').count() + 1
 }
 
-pub fn copy_tree_filtered(
+fn language_source_exts(language: &str) -> &'static [&'static str] {
+    match language {
+        "go" => &[".go"],
+        "java" => &[".java"],
+        _ => &[],
+    }
+}
+
+pub fn copy_tree_filtered_for_language(
     root: &Path,
     cur: &Path,
     dst: &Path,
+    language: &str,
     omitted: &BTreeSet<String>,
     selected: Option<&BTreeSet<String>>,
 ) -> Result<(), String> {
+    let source_exts = language_source_exts(language);
     for entry in fs::read_dir(cur).map_err(|e| format!("reading {}: {e}", cur.display()))? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.is_dir() {
-            copy_tree_filtered(root, &path, dst, omitted, selected)?;
+            copy_tree_filtered_for_language(root, &path, dst, language, omitted, selected)?;
         } else if path.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -283,7 +294,9 @@ pub fn copy_tree_filtered(
                 continue;
             }
             if let Some(sel) = selected {
-                if rel.ends_with(".go") && !sel.contains(&rel) {
+                let is_source = source_exts.is_empty()
+                    || source_exts.iter().any(|ext| rel.ends_with(ext));
+                if is_source && !sel.contains(&rel) {
                     continue;
                 }
             }
@@ -297,13 +310,32 @@ pub fn copy_tree_filtered(
     Ok(())
 }
 
-pub fn stage_boundary(src: &Path, dst: &Path, case: &Fixture) -> Result<(), String> {
+pub fn copy_tree_filtered(
+    root: &Path,
+    cur: &Path,
+    dst: &Path,
+    omitted: &BTreeSet<String>,
+    selected: Option<&BTreeSet<String>>,
+) -> Result<(), String> {
+    copy_tree_filtered_for_language(root, cur, dst, "go", omitted, selected)
+}
+
+pub fn stage_boundary_for_language(
+    src: &Path,
+    dst: &Path,
+    language: &str,
+    case: &Fixture,
+) -> Result<(), String> {
     let omitted: BTreeSet<String> = case.omitted_files.iter().cloned().collect();
     let selected: Option<BTreeSet<String>> = case
         .selected_files
         .as_ref()
         .map(|s| s.iter().cloned().collect());
-    copy_tree_filtered(src, src, dst, &omitted, selected.as_ref())
+    copy_tree_filtered_for_language(src, src, dst, language, &omitted, selected.as_ref())
+}
+
+pub fn stage_boundary(src: &Path, dst: &Path, case: &Fixture) -> Result<(), String> {
+    stage_boundary_for_language(src, dst, "go", case)
 }
 
 pub fn build_go_oracle(root: &Path, tmp: &Path) -> Result<PathBuf, String> {
@@ -385,6 +417,109 @@ pub fn run_go_oracle(
         .map_err(|e| format!("parsing Go oracle JSON for {}: {e}", src_dir.display()))
 }
 
+fn find_java_tool(tool: &str) -> PathBuf {
+    if let Ok(java_home) = env::var("JAVA_HOME") {
+        let candidate = Path::new(&java_home).join("bin").join(tool);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    PathBuf::from(tool)
+}
+
+pub enum LanguageOracle {
+    Go(PathBuf),
+    Java { classes_dir: PathBuf, java_bin: PathBuf },
+}
+
+pub fn build_java_oracle(root: &Path, tmp: &Path) -> Result<LanguageOracle, String> {
+    let oracle_src = root.join("toolchains/java/oracle/JavaOracle.java");
+    if !oracle_src.is_file() {
+        return Err(format!(
+            "Java oracle source not found at {}",
+            oracle_src.display()
+        ));
+    }
+    let classes_dir = tmp.join("java-oracle-classes");
+    fs::create_dir_all(&classes_dir).map_err(|e| format!("creating {}: {e}", classes_dir.display()))?;
+    let javac_bin = find_java_tool("javac");
+    let out = Command::new(&javac_bin)
+        .args(["-d"])
+        .arg(&classes_dir)
+        .arg(&oracle_src)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("building Java oracle with {}: {e}", javac_bin.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "building Java oracle failed ({}):\n{}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        ));
+    }
+    Ok(LanguageOracle::Java {
+        classes_dir,
+        java_bin: find_java_tool("java"),
+    })
+}
+
+pub fn build_language_oracle(
+    language: &str,
+    root: &Path,
+    tmp: &Path,
+) -> Result<LanguageOracle, String> {
+    match language {
+        "go" => Ok(LanguageOracle::Go(build_go_oracle(root, tmp)?)),
+        "java" => build_java_oracle(root, tmp),
+        other => Err(format!("no compiler oracle configured for language {other:?}")),
+    }
+}
+
+pub fn run_language_oracle(
+    oracle: &LanguageOracle,
+    src_dir: &Path,
+    build_tags: &str,
+    source_release: Option<u32>,
+    multi_release_version: Option<u32>,
+    extra_env: &BTreeMap<String, String>,
+) -> Result<OracleOutput, String> {
+    match oracle {
+        LanguageOracle::Go(bin) => run_go_oracle(bin, src_dir, build_tags, extra_env),
+        LanguageOracle::Java {
+            classes_dir,
+            java_bin,
+        } => {
+            let release = source_release.unwrap_or(25).to_string();
+            let mut cmd = Command::new(java_bin);
+            cmd.arg("-cp")
+                .arg(classes_dir)
+                .arg("JavaOracle")
+                .arg(src_dir)
+                .arg(&release)
+                .current_dir(src_dir)
+                .envs(extra_env);
+            if let Some(mr) = multi_release_version {
+                cmd.arg(mr.to_string());
+            }
+            let out = cmd
+                .output()
+                .map_err(|e| format!("running Java oracle in {}: {e}", src_dir.display()))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "Java oracle failed in {} ({}):\n{}\n{}",
+                    src_dir.display(),
+                    out.status,
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr),
+                ));
+            }
+            serde_json::from_slice(&out.stdout)
+                .map_err(|e| format!("parsing Java oracle JSON for {}: {e}", src_dir.display()))
+        }
+    }
+}
+
 pub fn path_matches_rel(
     root: &Path,
     canonical_root: &Path,
@@ -423,8 +558,20 @@ fn anchor_body(
     entities: &[AnalyzerEntity],
     precision: CoordinatePrecision,
 ) -> Result<AnchorResult, String> {
-    let leaf = body.name.rsplit('.').next().unwrap_or(&body.name);
+    let base_name = body.name.split('(').next().unwrap_or(&body.name);
+    let leaf = base_name.rsplit('.').next().unwrap_or(base_name);
     let leaf_no_hash = leaf.split('#').next().unwrap_or(leaf);
+    let ctor_owner = (leaf_no_hash == "<init>")
+        .then(|| {
+            base_name
+                .rsplit('.')
+                .nth(1)
+                .map(|o| o.rsplit('$').next().unwrap_or(o))
+        })
+        .flatten();
+    let name_matches = |row_name: &str| {
+        row_name == leaf_no_hash || ctor_owner.is_some_and(|owner| row_name == owner)
+    };
 
     let matches: Vec<&AnalyzerEntity> = entities
         .iter()
@@ -442,7 +589,7 @@ fn anchor_body(
                     };
                     if body.initializer {
                         let var_match = row.kind == EntityKind::Variable
-                            && row.name == leaf_no_hash
+                            && name_matches(&row.name)
                             && start <= body.start
                             && row.end_byte.is_some_and(|end| body.start < end);
                         let fn_match = row.kind == EntityKind::Function && start == body.start;
@@ -454,7 +601,7 @@ fn anchor_body(
                     if body.literal {
                         return true;
                     }
-                    row.name == leaf_no_hash
+                    name_matches(&row.name)
                 }
                 CoordinatePrecision::Line => {
                     if body.line == 0 {
@@ -465,7 +612,7 @@ fn anchor_body(
                     };
                     if body.initializer {
                         let var_match = row.kind == EntityKind::Variable
-                            && row.name == leaf_no_hash
+                            && name_matches(&row.name)
                             && line <= body.line
                             && row.end_line.unwrap_or(line) >= body.line;
                         let fn_match = row.kind == EntityKind::Function && line == body.line;
@@ -477,7 +624,7 @@ fn anchor_body(
                     if body.literal {
                         return true;
                     }
-                    row.name == leaf_no_hash
+                    name_matches(&row.name)
                 }
             }
         })
@@ -682,13 +829,14 @@ fn raw_reachable(adj: &BTreeMap<&str, Vec<&str>>, from: &str, to: &str) -> bool 
     false
 }
 
-fn infer_go_body_end_lines(
+fn infer_body_end_lines(
+    language: &str,
     root: &Path,
     work_dir: &Path,
 ) -> Result<BTreeMap<(String, usize), usize>, String> {
     let oracle_tmp = TempDir::new("ckg-spi-cpg-oracle")?;
-    let oracle_bin = build_go_oracle(root, oracle_tmp.path())?;
-    let oracle = run_go_oracle(&oracle_bin, work_dir, "", &BTreeMap::new())?;
+    let oracle_handle = build_language_oracle(language, root, oracle_tmp.path())?;
+    let oracle = run_language_oracle(&oracle_handle, work_dir, "", None, None, &BTreeMap::new())?;
     let mut file_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut out = BTreeMap::new();
     for body in oracle.bodies {
@@ -723,13 +871,14 @@ pub fn execute_cpg(
     let parsed_specs = load_language_specs(root, language)?;
     let corpus_dir = root.join("corpora/cpg").join(language);
     let tmp = TempDir::new("ckg-spi-cpg")?;
-    copy_tree_filtered(&corpus_dir, &corpus_dir, tmp.path(), &BTreeSet::new(), None)?;
+    copy_tree_filtered_for_language(&corpus_dir, &corpus_dir, tmp.path(), language, &BTreeSet::new(), None)?;
 
     let empty_env = BTreeMap::new();
     let ctx = AnalysisContext {
         work_dir: tmp.path(),
         language,
         build_tags: "",
+        lang_version: None,
         env: &empty_env,
         repo_root: root,
     };
@@ -741,11 +890,13 @@ pub fn execute_cpg(
         provider.analyze_cpg(&ctx, &parsed_specs)?
     };
 
-    let inferred_spans = if language == "go"
-        && raw.nodes.iter().any(|n| n.end_line.is_none())
-        && root.join("toolchains/go/oracle/main.go").is_file()
-    {
-        infer_go_body_end_lines(root, tmp.path()).unwrap_or_default()
+    let has_oracle = match language {
+        "go" => root.join("toolchains/go/oracle/main.go").is_file(),
+        "java" => root.join("toolchains/java/oracle/JavaOracle.java").is_file(),
+        _ => false,
+    };
+    let inferred_spans = if has_oracle && raw.nodes.iter().any(|n| n.end_line.is_none()) {
+        infer_body_end_lines(language, root, tmp.path()).unwrap_or_default()
     } else {
         BTreeMap::new()
     };
@@ -933,7 +1084,7 @@ pub fn execute_reachability(
     let corpus_root = root.join("corpora/reachability").join(language);
     let manifest = load_manifest(&corpus_root.join("expectations.json"))?;
     let oracle_tmp = TempDir::new("ckg-spi-reach-oracle")?;
-    let oracle_bin = build_go_oracle(root, oracle_tmp.path())?;
+    let oracle_handle = build_language_oracle(language, root, oracle_tmp.path())?;
     let caps = provider.capabilities();
     let mut cases_out = BTreeMap::new();
 
@@ -951,14 +1102,22 @@ pub fn execute_reachability(
             extra_env.insert("CGO_ENABLED".into(), if cgo { "1" } else { "0" }.into());
         }
 
-        let oracle = run_go_oracle(&oracle_bin, &src, &case.build_tags, &extra_env)?;
+        let oracle = run_language_oracle(
+            &oracle_handle,
+            &src,
+            &case.build_tags,
+            case.source_release,
+            case.multi_release_version,
+            &extra_env,
+        )?;
 
         let tmp = TempDir::new("ckg-spi-reach")?;
-        stage_boundary(&src, tmp.path(), case)?;
+        stage_boundary_for_language(&src, tmp.path(), language, case)?;
         let ctx = AnalysisContext {
             work_dir: tmp.path(),
             language,
             build_tags: &case.build_tags,
+            lang_version: case.source_release,
             env: &extra_env,
             repo_root: root,
         };
@@ -1147,7 +1306,7 @@ pub fn execute_witness(
         .join("traces.json");
     let manifest = load_witness_manifest(root, &traces_path)?;
     let oracle_tmp = TempDir::new("ckg-spi-wit-oracle")?;
-    let oracle_bin = build_go_oracle(root, oracle_tmp.path())?;
+    let oracle_handle = build_language_oracle(language, root, oracle_tmp.path())?;
     let caps = provider.capabilities();
     let mut suites_out = BTreeMap::new();
     let empty_env = BTreeMap::new();
@@ -1156,14 +1315,22 @@ pub fn execute_witness(
     for (name, spec) in &manifest {
         let src = root.join(&spec.source_dir);
         let all_bodies = spec.all_bodies();
-        let oracle = run_go_oracle(&oracle_bin, &src, "", &empty_env)?;
+        let oracle = run_language_oracle(
+            &oracle_handle,
+            &src,
+            "",
+            spec.source_release,
+            None,
+            &empty_env,
+        )?;
 
         let tmp = TempDir::new("ckg-spi-witness")?;
-        copy_tree_filtered(&src, &src, tmp.path(), &empty_omitted, None)?;
+        copy_tree_filtered_for_language(&src, &src, tmp.path(), language, &empty_omitted, None)?;
         let ctx = AnalysisContext {
             work_dir: tmp.path(),
             language,
             build_tags: "",
+            lang_version: spec.source_release,
             env: &empty_env,
             repo_root: root,
         };

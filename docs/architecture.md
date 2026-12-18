@@ -23,26 +23,27 @@ This document describes the architecture of `ckg-correctness`, the end-to-end fl
 │  1. Specifications (spec/)                                                   │
 │     • contracts.toml              41 contracts (L1 / L2 / L3, 5 archetypes)  │
 │     • matrix.toml                 24 languages (applicable / not_applicable) │
-│     • constructs/<lang>.toml      Language construct catalogs (Go: 25)       │
+│     • constructs/<lang>.toml      Language construct catalogs (Go: 25,       │
+│                                   Java: 40)                                  │
 │     • canonical_graph.schema.json CPG submission schema v1                   │
 │     • dynamic_witness.schema.json Dynamic witness submission schema v1       │
-│     • reachability/               Soundness proof (S1-S5, T1-T2), Go         │
+│     • reachability/               Soundness proof (S1-S5, T1-T2), Go & Java  │
 │                                   obligations, submission schema v1          │
 │     • adapter-spi.md              External Adapter SPI v1 (.adapter.toml)    │
 │                                                                              │
 │  2. Corpora (corpora/)                                                       │
 │     • cpg/<lang>/                 Single-file @site / @assert CPG specs      │
-│                                   (Go: 30 specs covering 25 constructs)      │
+│                                   (Go: 30 specs; Java: 29 specs)             │
 │     • reachability/<lang>/        Multi-file build-boundary fixtures +       │
-│                                   expectations.json (Go: 117 configs)        │
+│                                   expectations.json (Go: 117; Java: 43)      │
 │     • witnesses/<lang>/           Traced runtime execution suites            │
-│                                   (Go: 15 suites)                            │
+│                                   (Go: 15 suites; Java: 20 suites)           │
 │                                                                              │
 │  3. Compiler Oracles & Validators (toolchains/<lang>/)                       │
-│     • go/oracle/main.go           Independent go/types oracle (bodies,       │
-│                                   @call sites, interface method sets)        │
-│     • go/validate.rs              go-toolchain-validate CLI                  │
-│     • go/Containerfile            Hermetic pinned Go toolchain image         │
+│     • go/                         go/types oracle, go-toolchain-validate,    │
+│                                   Go Containerfile                           │
+│     • java/                       JDK Compiler Tree API oracle,              │
+│                                   java-toolchain-validate, JDK 25 Container  │
 │                                                                              │
 │  4. Evaluator Runner & Adapter SDK (runner/)                                 │
 │     • ckg-conformance CLI         validate | adapter | cpg | reachability |  │
@@ -89,9 +90,9 @@ This document describes the architecture of `ckg-correctness`, the end-to-end fl
 
 | Track | Ground Truth | Assertions Evaluated | Current Go Corpus |
 | --- | --- | --- | --- |
-| **`cpg`** | Inline `@contract`, `@constructs`, `@site`, `@assert` directives in compilable single-file specs | Transitive: `CFG_PATH` / `NO_CFG_PATH`, `DAG_DEP` / `NO_DAG_DEP`<br>Direct: `DATA_DEP` / `NO_DATA_DEP`, `CTRL_DEP` / `NO_CTRL_DEP`, `CALL_EDGE` / `NO_CALL_EDGE` | 30 specs (`16` L1, `12` L2, `2` L3; `14` cfg, `7` data_dep, `2` ctrl_dep, `7` call) covering 25 Go constructs |
-| **`reachability`** | Multi-file fixtures + [expectations.json](../corpora/reachability/go/expectations.json) cross-checked against `go/types` and native execution | Path & `@call` invocation-site positives (`sites`), negative controls (`forbidden_targets`), and explicit safe exclusions (`excluded_targets` requiring `ExcludedUnderPremises`) | 117 configs (`115` native + `2` cross-builds; `1` L1, `94` L2, `22` L3) |
-| **`dynamic_witness`** | [traces.json](../corpora/witnesses/go/traces.json) recording runtime-observed caller-to-callee paths | Recall-only check over observed paths (strictly separated from static CFG/PDG/Sanity scoring) | 15 suites (`1` L1, `12` L2, `2` L3) |
+| **`cpg`** | Inline `@contract`, `@constructs`, `@min_lang_version`, `@site`, `@assert` directives in compilable single-file specs | Transitive: `CFG_PATH` / `NO_CFG_PATH`, `DAG_DEP` / `NO_DAG_DEP`<br>Direct: `DATA_DEP` / `NO_DATA_DEP`, `CTRL_DEP` / `NO_CTRL_DEP`, `CALL_EDGE` / `NO_CALL_EDGE` | Go: 30 specs (25 constructs)<br>Java: 29 specs (40 constructs, `--release 8/14/25`) |
+| **`reachability`** | Multi-file fixtures + `expectations.json` cross-checked against compiler oracles (`go/types`, JDK Compiler Tree API) and native execution | Path & `@call` invocation-site positives (`sites`), negative controls (`forbidden_targets`), and explicit safe exclusions (`excluded_targets` requiring `ExcludedUnderPremises`) | Go: 117 configs (`115` native + `2` cross-builds)<br>Java: 43 configs (`--release 8/11/16/17/21/25`, JPMS, Multi-Release) |
+| **`dynamic_witness`** | `traces.json` recording runtime-observed caller-to-callee paths | Recall-only check over observed paths (strictly separated from static CFG/PDG/Sanity scoring) | Go: 15 suites<br>Java: 20 suites |
 
 ---
 
@@ -157,7 +158,7 @@ Computed identically across tracks in [runner/report.rs](../runner/report.rs):
 | **Exclusion Rate** *(reachability)* | `exclusion_met / (exclusion_met + exclusion_missed)` | Fraction of `excluded_targets` proven `ExcludedUnderPremises` (rather than merely `Unknown` or `Candidate`). |
 | **Exhaustive Precision** *(CPG, optional)* | `matched / emitted` | On specs tagged `@exhaustive true`, fraction of emitted edges that match explicitly asserted edges. |
 
-Scorecards break down results overall, **by tier** (`L1`, `L2`, `L3`), **by edge family** (`cfg`, `data_dep`, `ctrl_dep`, `call`, `dag` on CPG), and list every failing assertion per item.
+Scorecards break down results overall, **by tier** (`L1`, `L2`, `L3`), **by edge family** (`cfg`, `data_dep`, `ctrl_dep`, `call`, `dag` on CPG), **by minimum language version** (`by_lang_version`, e.g., Java `8`/`11`/`14`/`16`/`17`/`21`/`25`), and list every failing assertion per item.
 
 ---
 
@@ -173,11 +174,11 @@ Enforced on every PR in [.github/workflows/ci.yml](../.github/workflows/ci.yml):
    `RUSTFLAGS="-D warnings" cargo test --locked && RUSTFLAGS="-D warnings" cargo build --locked --bins` verifies the runner, SPI SDK (`runner/spi.rs`), and the exhaustive 3-body finite-model reachability theorem check (`runner/finite_model.rs`).
 3. **Schema, Matrix & Corpus Validation (`ckg-conformance validate`):**
    Validates all 3 JSON schemas, 41 contracts, 24-language matrix completeness, Go construct catalog coverage (`25/25`), `@site`/`@assert` syntax, and ensures every spec contains both positive and negative assertions.
-4. **Compiler & Runtime Oracle Validation (`go-toolchain-validate`):**
-   - Compiles all 30 Go CPG specs as a valid Go package.
-   - Runs `go/types` oracle on all 117 Go reachability configs and verifies that `expectations.json` contracts, conformers, and receiver sets match Go's compiler.
-   - Executes all 115 native reachability fixtures via `go run` and verifies printed stdout witnesses match expectations; cross-compiles the 2 cross-build fixtures (`GOOS`/`GOARCH`).
-   - Also runs hermetically in CI via [toolchains/go/Containerfile](../toolchains/go/Containerfile) mounted read-only.
+4. **Compiler & Runtime Oracle Validation (`go-toolchain-validate` & `java-toolchain-validate`):**
+   - Compiles all 30 Go CPG specs and 29 Java CPG specs (batched at JDK 25 plus per-release `javac --release <N>` verification).
+   - Runs independent compiler oracles (`go/types` and JDK Compiler Tree API `JavaOracle`) across all 117 Go and 43 Java reachability configs, verifying contracts, conformers, and `@call` anchors against `expectations.json`.
+   - Executes all native reachability fixtures (`go run` / `java`) to verify printed stdout witnesses match expectations; cross-compiles Go `GOOS`/`GOARCH` targets and verifies Java JPMS + Multi-Release overlays (`META-INF/versions/17`).
+   - Runs hermetically in CI via [toolchains/go/Containerfile](../toolchains/go/Containerfile) and [toolchains/java/Containerfile](../toolchains/java/Containerfile) mounted read-only.
 5. **Adversarial Anti-Gaming Baselines & SPI Smoke Tests:**
    Runs `empty-graph-adapter` (`--assert-baseline empty`: 0% Recall, 100% Sanity) and `complete-graph-adapter` (`--assert-baseline complete`: 100% Recall, 0% Sanity) across all 3 tracks (`cpg`, `reachability`, `witness`) — both directly and through `.adapter.toml` via `adapter check` / `adapter run` / `report --compare`.
 
@@ -206,4 +207,4 @@ In downstream CI, repositories can call the reusable workflow [.github/workflows
 
 ## 7. Multi-Language Readiness
 
-The contract registry (41 contracts), applicability matrix (24 languages), `@site`/`@assert` parser (`//`, `#`, `--`, `/* */`, `<!-- -->`), and JSON schemas are already multi-language. Executable corpora and compiler validation currently target **Go** as the proven reference language; adding a new language requires only `spec/constructs/<lang>.toml`, `corpora/cpg/<lang>/`, and `toolchains/<lang>/validate.rs` (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+The contract registry (41 contracts), applicability matrix (24 languages), `@site`/`@assert`/`@min_lang_version` parser (`//`, `#`, `--`, `/* */`, `<!-- -->`), multi-language oracle dispatcher (`runner/spi.rs`), and JSON schemas are multi-language. Executable corpora and compiler validation currently cover **Go** and **Java (JDK 25 LTS, `--release 8/11/14/16/17/21/25`)**; adding another language requires `spec/constructs/<lang>.toml`, `corpora/cpg/<lang>/`, and `toolchains/<lang>/validate.rs` (see [CONTRIBUTING.md](../CONTRIBUTING.md)).

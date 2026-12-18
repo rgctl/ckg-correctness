@@ -1,0 +1,48 @@
+# Tool-agnostic Java control-flow, exception, binding, and dispatch construct catalog (#293 Strategy C).
+# Derived from the Java Language Specification (JLS 25, https://docs.oracle.com/javase/specs/).
+# Every listed construct must be covered by at least one spec in corpora/cpg/java/.
+
+language = "java"
+
+constructs = [
+  "if_statement",
+  "ternary_expression",
+  "for_statement",
+  "while_statement",
+  "do_while_statement",
+  "enhanced_for_statement",
+  "break_statement",
+  "continue_statement",
+  "labeled_jump_statement",
+  "switch_statement",
+  "switch_fallthrough",
+  "switch_expression_arrow",
+  "switch_yield_statement",
+  "return_statement",
+  "short_circuit_expression",
+  "try_catch_statement",
+  "multi_catch_clause",
+  "catch_subtype_ordering",
+  "finally_block",
+  "try_with_resources_statement",
+  "throw_statement",
+  "synchronized_statement",
+  "local_var_declaration",
+  "assignment_expression",
+  "compound_assignment_expression",
+  "block_shadowing",
+  "object_alias_field_write",
+  "array_alias_write",
+  "pattern_matching_instanceof",
+  "pattern_matching_switch",
+  "record_deconstruction_pattern",
+  "switch_when_guard",
+  "unnamed_pattern_variable",
+  "static_method_call",
+  "instance_method_call",
+  "interface_dispatch",
+  "functional_callback",
+  "lambda_capture",
+  "thread_spawn",
+  "reflect_method_invoke",
+]

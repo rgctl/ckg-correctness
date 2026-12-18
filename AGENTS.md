@@ -24,11 +24,11 @@ This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnosti
 | `docs/architecture.md` | System architecture, end-to-end evaluation flow, scoring model, and 5-layer verification pipeline |
 | `spec/canonical_graph.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/` | #293 CPG conformance contract, 24-language matrix, and construct catalogs |
 | `spec/reachability/` | Conservative runtime reachability schema, format, and proof documents |
-| `corpora/cpg/<lang>/` | Single-file `@site` / `@assert` CPG specs (currently Go; other languages deferred until Go is proven) |
-| `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` |
-| `corpora/witnesses/<lang>/` | Dynamically traced runtime witness suites (`traces.json`, scored independently of static Sanity) |
+| `corpora/cpg/<lang>/` | Single-file `@site` / `@assert` CPG specs (`go`: 30 specs; `java`: 29 specs) |
+| `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` (`go`: 117 configs; `java`: 43 configs) |
+| `corpora/witnesses/<lang>/` | Dynamically traced runtime witness suites (`traces.json`: `go`: 15 suites; `java`: 20 suites) |
 | `runner/` | Impartial `ckg_conformance` library (`lib.rs`, `spi.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
-| `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `oracle/main.go`) |
+| `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `java-toolchain-validate`, oracles, Containerfiles) |
 | `adapters/` | Mathematical adversarial baselines (`empty-graph-adapter`, `complete-graph-adapter`) |
 
 See [docs/architecture.md](docs/architecture.md) for the full architecture and evaluation flow, and [CONTRIBUTING.md](CONTRIBUTING.md) for spec-authoring rules and fixture templates.
@@ -39,7 +39,7 @@ Run these checks before finishing any code or corpus change:
 
 ```sh
 # 1. Isolation check (must exit 0 with no matches)
-! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/
+! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/ docs/
 
 # 2. Strict Rust build & tests
 RUSTFLAGS="-D warnings" cargo test --locked
@@ -48,23 +48,26 @@ RUSTFLAGS="-D warnings" cargo build --locked --bins
 # 3. Schema, matrix, construct-catalog, and corpus validation
 cargo run --locked --bin ckg-conformance -- validate
 
-# 4. Compiler & witness validation (Go)
+# 4. Compiler & witness validation (Go & Java)
 cargo run --locked --bin go-toolchain-validate
+cargo run --locked --bin java-toolchain-validate
 
-# 5. Adversarial baselines across all three tracks (cpg, reachability, witness)
-cargo run --locked --bin empty-graph-adapter -- cpg --language go --out /tmp/e_cpg.json
-cargo run --locked --bin complete-graph-adapter -- cpg --language go --out /tmp/c_cpg.json
-cargo run --locked --bin empty-graph-adapter -- reachability --language go --out /tmp/e_reach.json
-cargo run --locked --bin complete-graph-adapter -- reachability --language go --out /tmp/c_reach.json
-cargo run --locked --bin empty-graph-adapter -- witness --language go --out /tmp/e_witness.json
-cargo run --locked --bin complete-graph-adapter -- witness --language go --out /tmp/c_witness.json
-cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty /tmp/e_cpg.json > /dev/null
-cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete /tmp/c_cpg.json > /dev/null
-cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty /tmp/e_reach.json > /dev/null
-cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete /tmp/c_reach.json > /dev/null
-cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty /tmp/e_witness.json > /dev/null
-cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete /tmp/c_witness.json > /dev/null
-rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json /tmp/e_witness.json /tmp/c_witness.json
+# 5. Adversarial baselines across all three tracks (cpg, reachability, witness) for Go and Java
+for lang in go java; do
+  cargo run --locked --bin empty-graph-adapter -- cpg --language "$lang" --out "/tmp/e_${lang}_cpg.json"
+  cargo run --locked --bin complete-graph-adapter -- cpg --language "$lang" --out "/tmp/c_${lang}_cpg.json"
+  cargo run --locked --bin empty-graph-adapter -- reachability --language "$lang" --out "/tmp/e_${lang}_reach.json"
+  cargo run --locked --bin complete-graph-adapter -- reachability --language "$lang" --out "/tmp/c_${lang}_reach.json"
+  cargo run --locked --bin empty-graph-adapter -- witness --language "$lang" --out "/tmp/e_${lang}_witness.json"
+  cargo run --locked --bin complete-graph-adapter -- witness --language "$lang" --out "/tmp/c_${lang}_witness.json"
+  cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty "/tmp/e_${lang}_cpg.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete "/tmp/c_${lang}_cpg.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty "/tmp/e_${lang}_reach.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete "/tmp/c_${lang}_reach.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty "/tmp/e_${lang}_witness.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete "/tmp/c_${lang}_witness.json" > /dev/null
+  rm -f "/tmp/e_${lang}_cpg.json" "/tmp/c_${lang}_cpg.json" "/tmp/e_${lang}_reach.json" "/tmp/c_${lang}_reach.json" "/tmp/e_${lang}_witness.json" "/tmp/c_${lang}_witness.json"
+done
 ```
 
 If you modify files under `openspec/`, also run:

@@ -17,6 +17,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct WitnessSuiteSpec {
     pub tier: String,
+    #[serde(default)]
+    pub source_release: Option<u32>,
     pub source_dir: String,
     pub observed_paths: Vec<[String; 2]>,
 }
@@ -131,6 +133,7 @@ pub fn evaluate_witness(
     submission.validate()?;
     let mut overall = Counters::default();
     let mut tier_counters: BTreeMap<String, Counters> = BTreeMap::new();
+    let mut version_counters: BTreeMap<String, Counters> = BTreeMap::new();
     let mut items = Vec::new();
 
     for (name, spec) in suites {
@@ -208,6 +211,12 @@ pub fn evaluate_witness(
             .entry(spec.tier.clone())
             .or_default()
             .merge(&c);
+        if let Some(rel) = spec.source_release {
+            version_counters
+                .entry(rel.to_string())
+                .or_default()
+                .merge(&c);
+        }
         items.push(ItemScore {
             id: name.clone(),
             tier: spec.tier.clone(),
@@ -221,6 +230,10 @@ pub fn evaluate_witness(
         .into_iter()
         .map(|(tier, counters)| (tier, counters.metrics()))
         .collect();
+    let by_lang_version = version_counters
+        .into_iter()
+        .map(|(ver, counters)| (ver, counters.metrics()))
+        .collect();
 
     Ok(Scorecard {
         schema_version: 1,
@@ -232,6 +245,7 @@ pub fn evaluate_witness(
         overall: overall.metrics(),
         by_tier,
         by_family: BTreeMap::new(),
+        by_lang_version,
         items,
     })
 }

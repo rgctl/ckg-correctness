@@ -72,6 +72,7 @@ pub struct ParsedSpec {
     pub file: String,
     pub contract: String,
     pub constructs: Vec<String>,
+    pub min_lang_version: Option<String>,
     pub exhaustive: bool,
     pub sites: BTreeMap<String, usize>,
     pub assertions: Vec<Assertion>,
@@ -146,6 +147,7 @@ pub fn parse_spec_file(path: &Path) -> Result<ParsedSpec, String> {
 
     let mut contract: Option<String> = None;
     let mut constructs = Vec::new();
+    let mut min_lang_version: Option<String> = None;
     let mut exhaustive = false;
     let mut sites = BTreeMap::new();
     let mut assertions = Vec::new();
@@ -166,6 +168,16 @@ pub fn parse_spec_file(path: &Path) -> Result<ParsedSpec, String> {
         } else if let Some(rest) = dir.strip_prefix("@constructs ") {
             for item in rest.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 constructs.push(item.to_string());
+            }
+        } else if let Some(rest) = dir.strip_prefix("@min_lang_version ") {
+            let ver = rest.trim().to_string();
+            if ver.is_empty() || ver.contains(char::is_whitespace) {
+                return Err(format!(
+                    "{file}:{line_no}: invalid @min_lang_version {ver:?}"
+                ));
+            }
+            if min_lang_version.replace(ver).is_some() {
+                return Err(format!("{file}:{line_no}: duplicate @min_lang_version"));
             }
         } else if let Some(rest) = dir.strip_prefix("@exhaustive ") {
             exhaustive = match rest.trim() {
@@ -221,6 +233,7 @@ pub fn parse_spec_file(path: &Path) -> Result<ParsedSpec, String> {
         file,
         contract,
         constructs,
+        min_lang_version,
         exhaustive,
         sites,
         assertions,
@@ -462,6 +475,7 @@ pub fn evaluate_cpg(
     let mut overall = Counters::default();
     let mut tier_counters: BTreeMap<String, Counters> = BTreeMap::new();
     let mut family_counters: BTreeMap<String, Counters> = BTreeMap::new();
+    let mut version_counters: BTreeMap<String, Counters> = BTreeMap::new();
     let mut items = Vec::new();
 
     for contract_id in &matrix.applicable {
@@ -640,6 +654,9 @@ pub fn evaluate_cpg(
             .entry(contract.family.clone())
             .or_default()
             .merge(&c);
+        if let Some(ver) = &spec.min_lang_version {
+            version_counters.entry(ver.clone()).or_default().merge(&c);
+        }
         items.push(ItemScore {
             id: contract_id.clone(),
             tier: contract.tier.clone(),
@@ -657,6 +674,10 @@ pub fn evaluate_cpg(
         .into_iter()
         .map(|(family, counters)| (family, counters.metrics()))
         .collect();
+    let by_lang_version = version_counters
+        .into_iter()
+        .map(|(ver, counters)| (ver, counters.metrics()))
+        .collect();
 
     Ok(Scorecard {
         schema_version: 1,
@@ -668,6 +689,7 @@ pub fn evaluate_cpg(
         overall: overall.metrics(),
         by_tier,
         by_family,
+        by_lang_version,
         items,
     })
 }

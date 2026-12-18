@@ -18,6 +18,10 @@ name = "go-toolchain-validate"
 path = "toolchains/go/validate.rs"
 
 [[bin]]
+name = "java-toolchain-validate"
+path = "toolchains/java/validate.rs"
+
+[[bin]]
 name = "empty-graph-adapter"
 path = "adapters/empty_graph/main.rs"
 
