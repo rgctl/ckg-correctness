@@ -591,5 +591,200 @@
       ]
     ],
     "multi_release_version": 17
+  },
+  "protected_cross_package_override": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/protected_cross_package_override",
+    "observed_paths": [
+      [
+        "api.Base.invoke",
+        "api.Base.act"
+      ],
+      [
+        "api.Base.invoke",
+        "ext.Sub.act"
+      ]
+    ]
+  },
+  "covariant_return_bridge": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/covariant_return_bridge",
+    "observed_paths": [
+      [
+        "Main.invoke",
+        "Base.produce"
+      ],
+      [
+        "Main.invoke",
+        "Sub.produce"
+      ]
+    ]
+  },
+  "intersection_bound_dispatch": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/intersection_bound_dispatch",
+    "observed_paths": [
+      [
+        "Main.run",
+        "Pipe.read"
+      ],
+      [
+        "Main.run",
+        "Pipe.close"
+      ]
+    ]
+  },
+  "boxing_and_widening_overload": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/boxing_and_widening_overload",
+    "observed_paths": [
+      [
+        "Main.callPrimitive",
+        "Main.pick(long)"
+      ],
+      [
+        "Main.callBoxed",
+        "Main.pick(Integer)"
+      ]
+    ]
+  },
+  "abstract_class_partial_impl": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/abstract_class_partial_impl",
+    "observed_paths": [
+      [
+        "Main.run",
+        "BaseJob.step1"
+      ],
+      [
+        "Main.run",
+        "ConcreteJob.step2"
+      ]
+    ]
+  },
+  "this_ctor_chaining": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/this_ctor_chaining",
+    "observed_paths": [
+      [
+        "Config.<init>()",
+        "Config.<init>(int)"
+      ],
+      [
+        "Config.<init>(int)",
+        "Config.init"
+      ],
+      [
+        "Outer.Inner.ping",
+        "Outer.outerPing"
+      ]
+    ]
+  },
+  "method_ref_super_and_this": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/method_ref_super_and_this",
+    "observed_paths": [
+      [
+        "Sub.runSuper",
+        "Base.work"
+      ],
+      [
+        "Sub.runThis",
+        "Sub.work"
+      ]
+    ]
+  },
+  "mutable_holder_capture": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/mutable_holder_capture",
+    "observed_paths": [
+      [
+        "Main.runArray",
+        "Main.updatedArray"
+      ],
+      [
+        "Main.runAtomic",
+        "Main.updatedAtomic"
+      ]
+    ]
+  },
+  "class_for_name_clinit": {
+    "tier": "L3",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/class_for_name_clinit",
+    "observed_paths": [
+      [
+        "Plugin.<clinit>#1",
+        "Plugin.boot"
+      ]
+    ]
+  },
+  "lambda_metafactory_callsite": {
+    "tier": "L3",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/lambda_metafactory_callsite",
+    "observed_paths": [
+      [
+        "Main.invoke",
+        "Target.fire"
+      ]
+    ]
+  },
+  "private_reflective_invoke": {
+    "tier": "L3",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/private_reflective_invoke",
+    "observed_paths": [
+      [
+        "Main.open",
+        "Vault.secret"
+      ]
+    ]
+  },
+  "annotation_reflective_dispatch": {
+    "tier": "L3",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/annotation_reflective_dispatch",
+    "observed_paths": [
+      [
+        "Main.dispatch",
+        "Bus.handle"
+      ]
+    ]
+  },
+  "multi_release_fallback": {
+    "tier": "L2",
+    "source_release": 17,
+    "source_dir": "corpora/reachability/java/multi_release_fallback",
+    "observed_paths": [
+      [
+        "Main.invoke",
+        "Platform.select"
+      ],
+      [
+        "Platform.select",
+        "Targets.v11Impl"
+      ]
+    ],
+    "multi_release_version": 17
+  },
+  "jpms_opens_reflective_access": {
+    "tier": "L3",
+    "source_release": 11,
+    "source_dir": "corpora/reachability/java/jpms_opens_reflective_access",
+    "observed_paths": [
+      [
+        "app.Main.run",
+        "internal.Secret.reveal"
+      ]
+    ]
   }
 }

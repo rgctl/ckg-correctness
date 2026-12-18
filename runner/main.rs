@@ -862,13 +862,13 @@ mod tests {
         assert_eq!(go_reach.len(), 117);
         let java_reach =
             load_manifest(&root.join("corpora/reachability/java/expectations.json")).unwrap();
-        assert_eq!(java_reach.len(), 43);
+        assert_eq!(java_reach.len(), 57);
         let go_witness =
             load_witness_manifest(root, &root.join("corpora/witnesses/go/traces.json")).unwrap();
-        assert!(go_witness.len() >= 15);
+        assert_eq!(go_witness.len(), 106);
         let java_witness =
             load_witness_manifest(root, &root.join("corpora/witnesses/java/traces.json")).unwrap();
-        assert!(java_witness.len() >= 20);
+        assert_eq!(java_witness.len(), 54);
     }
 
     #[test]

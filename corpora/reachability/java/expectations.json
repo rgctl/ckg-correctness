@@ -1658,5 +1658,527 @@
         ]
       }
     ]
+  },
+  "protected_cross_package_override": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "api.Base.act",
+      "ext.Sub.act"
+    ],
+    "sites": [
+      {
+        "caller": "api.Base.invoke",
+        "targets": [
+          "api.Base.act",
+          "ext.Sub.act"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "api.Base.invoke",
+        "targets": [
+          "ext.Decoy.act"
+        ]
+      }
+    ]
+  },
+  "covariant_return_bridge": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Base.produce",
+      "Sub.produce"
+    ],
+    "sites": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Base.produce",
+          "Sub.produce"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Decoy.produce"
+        ]
+      }
+    ]
+  },
+  "intersection_bound_dispatch": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Pipe.read",
+      "Pipe.close"
+    ],
+    "sites": [
+      {
+        "caller": "Main.run",
+        "targets": [
+          "Pipe.read",
+          "Pipe.close"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.run",
+        "targets": [
+          "Decoy.read",
+          "Decoy.close"
+        ]
+      }
+    ]
+  },
+  "boxing_and_widening_overload": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S1"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Main.pick(long)",
+      "Main.pick(Integer)"
+    ],
+    "sites": [
+      {
+        "caller": "Main.callPrimitive",
+        "targets": [
+          "Main.pick(long)"
+        ]
+      },
+      {
+        "caller": "Main.callBoxed",
+        "targets": [
+          "Main.pick(Integer)"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.callPrimitive",
+        "targets": [
+          "Main.pick(Integer)",
+          "Main.pick(Number)"
+        ]
+      },
+      {
+        "caller": "Main.callBoxed",
+        "targets": [
+          "Main.pick(long)",
+          "Main.pick(Number)"
+        ]
+      }
+    ]
+  },
+  "abstract_class_partial_impl": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "BaseJob.step1",
+      "ConcreteJob.step2"
+    ],
+    "sites": [
+      {
+        "caller": "Main.run",
+        "targets": [
+          "BaseJob.step1",
+          "ConcreteJob.step2"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.run",
+        "targets": [
+          "DecoyJob.step1",
+          "DecoyJob.step2"
+        ]
+      }
+    ]
+  },
+  "this_ctor_chaining": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S1"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Config.init",
+      "Outer.outerPing"
+    ],
+    "sites": [
+      {
+        "caller": "Config.<init>()",
+        "targets": [
+          "Config.<init>(int)"
+        ]
+      },
+      {
+        "caller": "Config.<init>(int)",
+        "targets": [
+          "Config.init"
+        ]
+      },
+      {
+        "caller": "Outer.Inner.ping",
+        "targets": [
+          "Outer.outerPing"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Config.<init>()",
+        "targets": [
+          "Config.decoy"
+        ]
+      },
+      {
+        "caller": "Config.<init>(int)",
+        "targets": [
+          "Config.decoy"
+        ]
+      }
+    ]
+  },
+  "method_ref_super_and_this": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "JAVA-I"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Base.work",
+      "Sub.work"
+    ],
+    "sites": [
+      {
+        "caller": "Sub.runSuper",
+        "targets": [
+          "Base.work"
+        ]
+      },
+      {
+        "caller": "Sub.runSuper",
+        "kind": "invocation_site",
+        "call_site": "super_ref",
+        "targets": [
+          "Base.work"
+        ]
+      },
+      {
+        "caller": "Sub.runThis",
+        "targets": [
+          "Sub.work"
+        ]
+      },
+      {
+        "caller": "Sub.runThis",
+        "kind": "invocation_site",
+        "call_site": "this_ref",
+        "targets": [
+          "Sub.work"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Sub.runSuper",
+        "targets": [
+          "Sub.work",
+          "Decoy.work"
+        ]
+      },
+      {
+        "caller": "Sub.runThis",
+        "targets": [
+          "Decoy.work"
+        ]
+      }
+    ]
+  },
+  "mutable_holder_capture": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Main.updatedArray",
+      "Main.updatedAtomic"
+    ],
+    "sites": [
+      {
+        "caller": "Main.runArray",
+        "targets": [
+          "Main.updatedArray"
+        ]
+      },
+      {
+        "caller": "Main.runArray",
+        "kind": "invocation_site",
+        "call_site": "holder_cb",
+        "targets": [
+          "Main.updatedArray"
+        ]
+      },
+      {
+        "caller": "Main.runAtomic",
+        "targets": [
+          "Main.updatedAtomic"
+        ]
+      },
+      {
+        "caller": "Main.runAtomic",
+        "kind": "invocation_site",
+        "call_site": "atomic_cb",
+        "targets": [
+          "Main.updatedAtomic"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.runArray",
+        "targets": [
+          "Main.decoy"
+        ]
+      },
+      {
+        "caller": "Main.runAtomic",
+        "targets": [
+          "Main.decoy"
+        ]
+      }
+    ]
+  },
+  "class_for_name_clinit": {
+    "tier": "L3",
+    "obligations": [
+      "JAVA-A",
+      "JAVA-R"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Plugin.boot"
+    ],
+    "sites": [
+      {
+        "caller": "Main.load",
+        "targets": [
+          "Plugin.boot"
+        ]
+      },
+      {
+        "caller": "Plugin.<clinit>#1",
+        "targets": [
+          "Plugin.boot"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.load",
+        "targets": [
+          "Plugin.decoy"
+        ]
+      }
+    ]
+  },
+  "lambda_metafactory_callsite": {
+    "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Target.fire"
+    ],
+    "sites": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Target.fire"
+        ]
+      },
+      {
+        "caller": "Main.invoke",
+        "kind": "invocation_site",
+        "call_site": "lmf_call",
+        "targets": [
+          "Target.fire"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Target.decoy"
+        ]
+      }
+    ]
+  },
+  "private_reflective_invoke": {
+    "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Vault.secret"
+    ],
+    "sites": [
+      {
+        "caller": "Main.open",
+        "targets": [
+          "Vault.secret"
+        ]
+      },
+      {
+        "caller": "Main.open",
+        "kind": "invocation_site",
+        "call_site": "priv_reflect",
+        "targets": [
+          "Vault.secret"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.open",
+        "targets": [
+          "Vault.decoy"
+        ]
+      }
+    ]
+  },
+  "annotation_reflective_dispatch": {
+    "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "source_release": 8,
+    "witnesses": [
+      "Bus.handle"
+    ],
+    "sites": [
+      {
+        "caller": "Main.dispatch",
+        "targets": [
+          "Bus.handle"
+        ]
+      },
+      {
+        "caller": "Main.dispatch",
+        "kind": "invocation_site",
+        "call_site": "ann_dispatch",
+        "targets": [
+          "Bus.handle"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.dispatch",
+        "targets": [
+          "Bus.unused"
+        ]
+      }
+    ]
+  },
+  "multi_release_fallback": {
+    "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
+    "constructs": [
+      "multi_release_overlay"
+    ],
+    "source_release": 17,
+    "multi_release_version": 17,
+    "witnesses": [
+      "Targets.v11Impl"
+    ],
+    "sites": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Targets.v11Impl"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "Main.invoke",
+        "targets": [
+          "Targets.baseImpl",
+          "Targets.v21Impl"
+        ]
+      }
+    ]
+  },
+  "jpms_opens_reflective_access": {
+    "tier": "L3",
+    "obligations": [
+      "JAVA-C",
+      "JAVA-R",
+      "T2"
+    ],
+    "source_release": 11,
+    "witnesses": [
+      "internal.Secret.reveal"
+    ],
+    "sites": [
+      {
+        "caller": "app.Main.run",
+        "targets": [
+          "internal.Secret.reveal"
+        ]
+      },
+      {
+        "caller": "app.Main.run",
+        "kind": "invocation_site",
+        "call_site": "jpms_reflect",
+        "targets": [
+          "internal.Secret.reveal"
+        ]
+      }
+    ],
+    "forbidden_targets": [
+      {
+        "caller": "app.Main.run",
+        "targets": [
+          "internal.Secret.decoy"
+        ]
+      }
+    ]
   }
 }

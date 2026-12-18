@@ -197,6 +197,7 @@ public final class JavaWitnessTracer {
             pkgPrefixes.add("api.");
             pkgPrefixes.add("ext.");
             pkgPrefixes.add("app.");
+            pkgPrefixes.add("internal.");
         }
 
         List<BodySpan> bodies = loadBodies(Path.of(bodiesTsv));

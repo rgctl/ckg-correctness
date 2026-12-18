@@ -10,12 +10,14 @@ proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and
 scope = "corpus"
 cases = [
   "anonymous_inner_class",
+  "boxing_and_widening_overload",
   "enum_constant_override",
   "inner_and_local_class",
   "instance_initializer_and_ctor",
   "overload_and_varargs",
   "record_compact_ctor",
   "static_initializer_order",
+  "this_ctor_chaining",
 ]
 
 [obligations.S2]
@@ -30,6 +32,7 @@ cases = [
   "method_ref_constructor",
   "method_ref_static_and_bound",
   "method_ref_unbound",
+  "mutable_holder_capture",
   "serialization_and_cleaner",
   "stream_pipeline",
   "thread_and_executor",
@@ -41,10 +44,14 @@ cases = [
 proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
 scope = "corpus"
 cases = [
+  "abstract_class_partial_impl",
+  "covariant_return_bridge",
   "default_method_diamond",
   "direct",
   "exclusion_closed_final",
   "interface_dispatch",
+  "intersection_bound_dispatch",
+  "protected_cross_package_override",
   "sealed_interface_closed",
   "virtual_override",
 ]
@@ -78,7 +85,9 @@ scope = "corpus"
 cases = [
   "java25_flexible_ctor_and_unnamed",
   "jpms_module_provides",
+  "jpms_opens_reflective_access",
   "multi_release_base",
+  "multi_release_fallback",
   "multi_release_v17",
   "record_compact_ctor",
   "sealed_interface_closed",
@@ -91,15 +100,22 @@ cases = [
 proof_section = "spec/reachability/proofs/languages/java.md#java-i"
 scope = "corpus"
 cases = [
+  "abstract_class_partial_impl",
+  "boxing_and_widening_overload",
+  "covariant_return_bridge",
   "default_method_diamond",
   "enum_constant_override",
   "generic_bridge_method",
   "inner_and_local_class",
   "interface_dispatch",
+  "intersection_bound_dispatch",
+  "method_ref_super_and_this",
   "overload_and_varargs",
   "package_private_override",
+  "protected_cross_package_override",
   "static_method_hiding",
   "super_dispatch",
+  "this_ctor_chaining",
   "virtual_override",
 ]
 
@@ -112,13 +128,16 @@ cases = [
   "lambda_callback",
   "method_ref_constructor",
   "method_ref_static_and_bound",
+  "method_ref_super_and_this",
   "method_ref_unbound",
+  "mutable_holder_capture",
 ]
 
 [obligations.JAVA-A]
 proof_section = "spec/reachability/proofs/languages/java.md#java-a"
 scope = "corpus"
 cases = [
+  "class_for_name_clinit",
   "completable_future",
   "fork_join_task",
   "implicit_protocols",
@@ -134,6 +153,11 @@ cases = [
 proof_section = "spec/reachability/proofs/languages/java.md#java-r"
 scope = "corpus"
 cases = [
+  "annotation_reflective_dispatch",
+  "class_for_name_clinit",
+  "jpms_opens_reflective_access",
+  "lambda_metafactory_callsite",
+  "private_reflective_invoke",
   "reflect_dynamic_proxy",
   "reflect_method_handle",
   "reflect_method_invoke",
@@ -155,7 +179,9 @@ scope = "corpus"
 cases = [
   "java25_flexible_ctor_and_unnamed",
   "jpms_module_provides",
+  "jpms_opens_reflective_access",
   "multi_release_base",
+  "multi_release_fallback",
   "multi_release_v17",
   "record_compact_ctor",
   "sealed_interface_closed",
