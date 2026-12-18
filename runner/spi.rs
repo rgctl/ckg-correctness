@@ -1759,4 +1759,111 @@ mod tests {
         assert_eq!(card.by_family["call"].coverage, 1.0);
         assert!(card.by_family["call"].tp >= 1);
     }
+
+    struct BatchedMockProvider {
+        cpg_invocations: std::sync::atomic::AtomicUsize,
+    }
+
+    impl AnalyzerProvider for BatchedMockProvider {
+        fn tool_info(&self) -> Result<ToolInfo, String> {
+            Ok(ToolInfo {
+                name: "batched_mock".into(),
+                version: "1.0.0".into(),
+            })
+        }
+
+        fn languages(&self) -> Vec<String> {
+            vec!["go".into()]
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                cpg_families: BTreeSet::from([EdgeFamily::Cfg, EdgeFamily::Call]),
+                reachability: false,
+                reachability_exclusions: false,
+                dynamic_witness: false,
+                coordinate_precision: CoordinatePrecision::Line,
+            }
+        }
+
+        fn analyze_cpg(
+            &self,
+            _ctx: &AnalysisContext<'_>,
+            specs: &BTreeMap<String, ParsedSpec>,
+        ) -> Result<RawCpgOutput, String> {
+            self.cpg_invocations.fetch_add(1, Ordering::SeqCst);
+            let cfg_spec = &specs["CFG-01_IF_ELSE_MERGE"];
+            let cg_spec = &specs["CG-01_DIRECT_CALL"];
+            Ok(RawCpgOutput {
+                nodes: vec![
+                    RawNode {
+                        id: "cfg_entry".into(),
+                        file: cfg_spec.file.clone(),
+                        start_line: cfg_spec.sites["entry"],
+                        end_line: Some(cfg_spec.sites["entry"]),
+                    },
+                    RawNode {
+                        id: "cfg_then".into(),
+                        file: cfg_spec.file.clone(),
+                        start_line: cfg_spec.sites["then_arm"],
+                        end_line: Some(cfg_spec.sites["then_arm"]),
+                    },
+                    RawNode {
+                        id: "cg_caller".into(),
+                        file: cg_spec.file.clone(),
+                        start_line: cg_spec.sites["call_site"],
+                        end_line: Some(cg_spec.sites["call_site"]),
+                    },
+                    RawNode {
+                        id: "cg_target".into(),
+                        file: cg_spec.file.clone(),
+                        start_line: cg_spec.sites["target_decl"],
+                        end_line: Some(cg_spec.sites["target_decl"]),
+                    },
+                ],
+                edges: vec![
+                    RawEdge::Cfg {
+                        from: "cfg_entry".into(),
+                        to: "cfg_then".into(),
+                    },
+                    RawEdge::Call {
+                        from: "cg_caller".into(),
+                        to: "cg_target".into(),
+                    },
+                    // Cross-file edge between distinct spec files must be dropped cleanly.
+                    RawEdge::Cfg {
+                        from: "cfg_entry".into(),
+                        to: "cg_target".into(),
+                    },
+                ],
+                block_cfgs: vec![],
+            })
+        }
+
+        fn analyze_boundary(&self, _ctx: &AnalysisContext<'_>) -> Result<BoundaryAnalysis, String> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn batched_cpg_invocation_scores_multiple_specs_in_one_pass_without_cross_file_leakage() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let provider = BatchedMockProvider {
+            cpg_invocations: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let submission = execute_cpg(&provider, root, "go").unwrap();
+        assert_eq!(provider.cpg_invocations.load(Ordering::SeqCst), 1);
+        submission.validate().unwrap();
+
+        let cfg01 = &submission.specs["CFG-01_IF_ELSE_MERGE"];
+        assert_eq!(cfg01.status, "ok");
+        assert_eq!(cfg01.cfg, vec![["entry".to_string(), "then_arm".to_string()]]);
+
+        let cg01 = &submission.specs["CG-01_DIRECT_CALL"];
+        assert_eq!(cg01.status, "ok");
+        assert_eq!(
+            cg01.call,
+            vec![["call_site".to_string(), "target_decl".to_string()]]
+        );
+    }
 }

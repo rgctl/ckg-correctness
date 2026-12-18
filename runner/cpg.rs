@@ -266,11 +266,33 @@ pub fn load_language_specs(root: &Path, language: &str) -> Result<BTreeMap<Strin
 }
 
 pub fn validate_cpg_corpora(root: &Path, registry: &Registry) -> Result<usize, String> {
+    let (total_specs, covered_by_lang) = collect_cpg_corpora_validation(root, registry)?;
+    for (lang, covered) in covered_by_lang {
+        if let Some(catalog) = registry.constructs.get(&lang) {
+            let uncovered: Vec<_> = catalog.constructs.difference(&covered).cloned().collect();
+            if !uncovered.is_empty() {
+                return Err(format!(
+                    "corpora/cpg/{lang}: uncovered constructs from spec/constructs/{lang}.toml: {uncovered:?}"
+                ));
+            }
+        }
+    }
+    Ok(total_specs)
+}
+
+/// Validates CPG corpora against `spec/matrix.toml` and forward `@construct` tags,
+/// returning `(total_specs, covered_constructs_by_lang)` so callers can validate
+/// bidirectional construct catalog coverage across `CPG ∪ Reachability`.
+pub fn collect_cpg_corpora_validation(
+    root: &Path,
+    registry: &Registry,
+) -> Result<(usize, BTreeMap<String, BTreeSet<String>>), String> {
     let cpg_root = root.join("corpora/cpg");
     if !cpg_root.is_dir() {
-        return Ok(0);
+        return Ok((0, BTreeMap::new()));
     }
     let mut total_specs = 0usize;
+    let mut covered_by_lang: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut dirs: Vec<PathBuf> = fs::read_dir(&cpg_root)
         .map_err(|e| format!("reading {}: {e}", cpg_root.display()))?
         .filter_map(|e| e.ok().map(|d| d.path()))
@@ -300,8 +322,8 @@ pub fn validate_cpg_corpora(root: &Path, registry: &Registry) -> Result<usize, S
                 ));
             }
         }
+        let mut covered = BTreeSet::new();
         if let Some(catalog) = registry.constructs.get(lang) {
-            let mut covered = BTreeSet::new();
             for spec in specs.values() {
                 for c in &spec.constructs {
                     if !catalog.constructs.contains(c) {
@@ -313,16 +335,11 @@ pub fn validate_cpg_corpora(root: &Path, registry: &Registry) -> Result<usize, S
                     covered.insert(c.clone());
                 }
             }
-            let uncovered: Vec<_> = catalog.constructs.difference(&covered).cloned().collect();
-            if !uncovered.is_empty() {
-                return Err(format!(
-                    "corpora/cpg/{lang}: uncovered constructs from spec/constructs/{lang}.toml: {uncovered:?}"
-                ));
-            }
         }
+        covered_by_lang.insert(lang.to_string(), covered);
         total_specs += specs.len();
     }
-    Ok(total_specs)
+    Ok((total_specs, covered_by_lang))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

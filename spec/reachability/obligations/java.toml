@@ -1,0 +1,170 @@
+# Machine-readable Java reachability proof obligation registry.
+# Mirrors spec/reachability/proofs/runtime-reachability.md,
+# spec/reachability/proofs/languages/java.md, and
+# spec/reachability/java-obligation-inventory.md.
+
+language = "java"
+
+[obligations.S1]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "anonymous_inner_class",
+  "enum_constant_override",
+  "inner_and_local_class",
+  "instance_initializer_and_ctor",
+  "overload_and_varargs",
+  "record_compact_ctor",
+  "static_initializer_order",
+]
+
+[obligations.S2]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "callable_map_storage",
+  "completable_future",
+  "direct",
+  "implicit_protocols",
+  "lambda_callback",
+  "method_ref_constructor",
+  "method_ref_static_and_bound",
+  "method_ref_unbound",
+  "serialization_and_cleaner",
+  "stream_pipeline",
+  "thread_and_executor",
+  "try_with_resources_close",
+  "virtual_thread_spawn",
+]
+
+[obligations.S3]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "default_method_diamond",
+  "direct",
+  "exclusion_closed_final",
+  "interface_dispatch",
+  "sealed_interface_closed",
+  "virtual_override",
+]
+
+[obligations.S4]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "dynamic_classloader_boundary",
+  "external_callback_omitted",
+  "returned_interface_omitted",
+]
+
+[obligations.S5]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "analyzer_internal"
+cases = []
+
+[obligations.T1]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#4-proof"
+scope = "corpus"
+cases = [
+  "direct",
+  "exclusion_closed_final",
+  "sealed_interface_closed",
+]
+
+[obligations.T2]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#4-proof"
+scope = "corpus"
+cases = [
+  "java25_flexible_ctor_and_unnamed",
+  "jpms_module_provides",
+  "multi_release_base",
+  "multi_release_v17",
+  "record_compact_ctor",
+  "sealed_interface_closed",
+  "switch_pattern_when_dispatch",
+  "var_receiver_dispatch",
+  "virtual_thread_spawn",
+]
+
+[obligations.JAVA-I]
+proof_section = "spec/reachability/proofs/languages/java.md#java-i"
+scope = "corpus"
+cases = [
+  "default_method_diamond",
+  "enum_constant_override",
+  "generic_bridge_method",
+  "inner_and_local_class",
+  "interface_dispatch",
+  "overload_and_varargs",
+  "package_private_override",
+  "static_method_hiding",
+  "super_dispatch",
+  "virtual_override",
+]
+
+[obligations.JAVA-F]
+proof_section = "spec/reachability/proofs/languages/java.md#java-f"
+scope = "corpus"
+cases = [
+  "anonymous_inner_class",
+  "callable_map_storage",
+  "lambda_callback",
+  "method_ref_constructor",
+  "method_ref_static_and_bound",
+  "method_ref_unbound",
+]
+
+[obligations.JAVA-A]
+proof_section = "spec/reachability/proofs/languages/java.md#java-a"
+scope = "corpus"
+cases = [
+  "completable_future",
+  "fork_join_task",
+  "implicit_protocols",
+  "instance_initializer_and_ctor",
+  "serialization_and_cleaner",
+  "static_initializer_order",
+  "stream_pipeline",
+  "thread_and_executor",
+  "try_with_resources_close",
+]
+
+[obligations.JAVA-R]
+proof_section = "spec/reachability/proofs/languages/java.md#java-r"
+scope = "corpus"
+cases = [
+  "reflect_dynamic_proxy",
+  "reflect_method_handle",
+  "reflect_method_invoke",
+  "service_loader_spi",
+]
+
+[obligations.JAVA-B]
+proof_section = "spec/reachability/proofs/languages/java.md#java-b"
+scope = "corpus"
+cases = [
+  "dynamic_classloader_boundary",
+  "external_callback_omitted",
+  "returned_interface_omitted",
+]
+
+[obligations.JAVA-C]
+proof_section = "spec/reachability/proofs/languages/java.md#java-c"
+scope = "corpus"
+cases = [
+  "java25_flexible_ctor_and_unnamed",
+  "jpms_module_provides",
+  "multi_release_base",
+  "multi_release_v17",
+  "record_compact_ctor",
+  "sealed_interface_closed",
+  "switch_pattern_when_dispatch",
+  "var_receiver_dispatch",
+  "virtual_thread_spawn",
+]
+
+[obligations.JAVA-P]
+proof_section = "spec/reachability/proofs/languages/java.md#java-p"
+scope = "analyzer_internal"
+cases = []

@@ -1,6 +1,11 @@
 {
   "direct": {
     "tier": "L1",
+    "obligations": [
+      "S2",
+      "S3",
+      "T1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.target"
@@ -33,6 +38,10 @@
   },
   "exclusion_closed_final": {
     "tier": "L2",
+    "obligations": [
+      "S3",
+      "T1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.leaf"
@@ -86,6 +95,10 @@
   },
   "interface_dispatch": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
     "source_release": 8,
     "witnesses": [
       "MemoryStore.save",
@@ -123,6 +136,10 @@
   },
   "virtual_override": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
     "source_release": 8,
     "witnesses": [
       "Base.work",
@@ -165,6 +182,10 @@
   },
   "default_method_diamond": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S3"
+    ],
     "source_release": 8,
     "witnesses": [
       "Right.run",
@@ -194,6 +215,9 @@
   },
   "generic_bridge_method": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I"
+    ],
     "source_release": 8,
     "witnesses": [
       "StringBox.put"
@@ -221,6 +245,9 @@
   },
   "super_dispatch": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I"
+    ],
     "source_release": 8,
     "witnesses": [
       "Sub.work",
@@ -247,6 +274,9 @@
   },
   "static_method_hiding": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I"
+    ],
     "source_release": 8,
     "witnesses": [
       "Base.tag"
@@ -271,6 +301,10 @@
   },
   "enum_constant_override": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Op$ADD.apply",
@@ -300,6 +334,10 @@
   },
   "overload_and_varargs": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.pick(String)",
@@ -340,6 +378,10 @@
   },
   "inner_and_local_class": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I",
+      "S1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Outer.Inner.run",
@@ -376,6 +418,9 @@
   },
   "package_private_override": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-I"
+    ],
     "source_release": 8,
     "witnesses": [
       "api.Base.hidden"
@@ -400,6 +445,10 @@
   },
   "lambda_callback": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.target"
@@ -433,6 +482,10 @@
   },
   "method_ref_static_and_bound": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.target",
@@ -491,6 +544,10 @@
   },
   "method_ref_unbound": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Worker.work"
@@ -524,6 +581,10 @@
   },
   "method_ref_constructor": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Item.<init>"
@@ -557,6 +618,10 @@
   },
   "anonymous_inner_class": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S1"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main$1.run",
@@ -592,6 +657,10 @@
   },
   "callable_map_storage": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-F",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.storedTarget",
@@ -648,6 +717,13 @@
   },
   "static_initializer_order": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S1"
+    ],
+    "constructs": [
+      "static_initializer_block"
+    ],
     "source_release": 8,
     "witnesses": [
       "Holder.initField",
@@ -680,6 +756,13 @@
   },
   "instance_initializer_and_ctor": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S1"
+    ],
+    "constructs": [
+      "instance_initializer_block"
+    ],
     "source_release": 8,
     "witnesses": [
       "Parent.<init>",
@@ -721,6 +804,10 @@
   },
   "try_with_resources_close": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.use",
@@ -746,6 +833,10 @@
   },
   "implicit_protocols": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Bag.iterator",
@@ -793,6 +884,10 @@
   },
   "stream_pipeline": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.transform",
@@ -819,6 +914,10 @@
   },
   "thread_and_executor": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.threadWork",
@@ -859,6 +958,10 @@
   },
   "completable_future": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 8,
     "witnesses": [
       "Main.supply",
@@ -885,6 +988,9 @@
   },
   "fork_join_task": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A"
+    ],
     "source_release": 8,
     "witnesses": [
       "WorkTask.compute"
@@ -909,6 +1015,10 @@
   },
   "serialization_and_cleaner": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-A",
+      "S2"
+    ],
     "source_release": 11,
     "witnesses": [
       "Payload.readObject",
@@ -947,6 +1057,9 @@
   },
   "reflect_method_invoke": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
     "source_release": 8,
     "witnesses": [
       "Service.<init>",
@@ -988,6 +1101,12 @@
   },
   "reflect_dynamic_proxy": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "constructs": [
+      "dynamic_proxy_handler"
+    ],
     "source_release": 8,
     "witnesses": [
       "Handler.invoke",
@@ -1014,6 +1133,12 @@
   },
   "reflect_method_handle": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "constructs": [
+      "method_handle_invoke"
+    ],
     "source_release": 8,
     "witnesses": [
       "Service.ping"
@@ -1047,6 +1172,12 @@
   },
   "service_loader_spi": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-R"
+    ],
+    "constructs": [
+      "service_loader_spi"
+    ],
     "source_release": 8,
     "witnesses": [
       "ImplPlugin.execute"
@@ -1074,6 +1205,11 @@
   },
   "external_callback_omitted": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-B",
+      "S4"
+    ],
+    "witness_exempt_reason": "omitted_boundary",
     "source_release": 8,
     "omitted_files": [
       "fixture/Supplier.java"
@@ -1110,6 +1246,11 @@
   },
   "returned_interface_omitted": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-B",
+      "S4"
+    ],
+    "witness_exempt_reason": "omitted_boundary",
     "source_release": 8,
     "omitted_files": [
       "fixture/Factory.java"
@@ -1140,6 +1281,11 @@
   },
   "dynamic_classloader_boundary": {
     "tier": "L3",
+    "obligations": [
+      "JAVA-B",
+      "S4"
+    ],
+    "witness_exempt_reason": "omitted_boundary",
     "source_release": 8,
     "omitted_files": [
       "fixture/Driver.java"
@@ -1176,6 +1322,10 @@
   },
   "var_receiver_dispatch": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
     "source_release": 11,
     "witnesses": [
       "Worker.run"
@@ -1200,6 +1350,14 @@
   },
   "record_compact_ctor": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "S1",
+      "T2"
+    ],
+    "constructs": [
+      "record_compact_constructor"
+    ],
     "source_release": 16,
     "witnesses": [
       "Point.<init>",
@@ -1232,6 +1390,15 @@
   },
   "sealed_interface_closed": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "S3",
+      "T1",
+      "T2"
+    ],
+    "constructs": [
+      "sealed_type_hierarchy"
+    ],
     "source_release": 17,
     "witnesses": [
       "Circle.draw",
@@ -1275,6 +1442,10 @@
   },
   "switch_pattern_when_dispatch": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
     "source_release": 21,
     "witnesses": [
       "Main.handleText",
@@ -1301,6 +1472,14 @@
   },
   "virtual_thread_spawn": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "S2",
+      "T2"
+    ],
+    "constructs": [
+      "virtual_thread_builder"
+    ],
     "source_release": 21,
     "witnesses": [
       "Main.worker"
@@ -1325,6 +1504,13 @@
   },
   "jpms_module_provides": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
+    "constructs": [
+      "jpms_module_provides"
+    ],
     "source_release": 11,
     "witnesses": [
       "app.Impl.go"
@@ -1352,6 +1538,13 @@
   },
   "multi_release_base": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
+    "constructs": [
+      "multi_release_overlay"
+    ],
     "directory": "multi_release",
     "source_release": 8,
     "selected_files": [
@@ -1382,6 +1575,13 @@
   },
   "multi_release_v17": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
+    "constructs": [
+      "multi_release_overlay"
+    ],
     "directory": "multi_release",
     "source_release": 17,
     "multi_release_version": 17,
@@ -1413,6 +1613,13 @@
   },
   "java25_flexible_ctor_and_unnamed": {
     "tier": "L2",
+    "obligations": [
+      "JAVA-C",
+      "T2"
+    ],
+    "constructs": [
+      "flexible_constructor_body"
+    ],
     "source_release": 25,
     "witnesses": [
       "Sub.validate",

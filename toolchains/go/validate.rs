@@ -1,5 +1,8 @@
 //! Validate Go reachability and CPG corpora against the installed Go toolchain.
-use ckg_conformance::reachability::{load_manifest, AssertionKind, Fixture};
+use ckg_conformance::{
+    reachability::{load_manifest, AssertionKind, Fixture},
+    witness::load_witness_manifest,
+};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -54,6 +57,16 @@ struct OracleCandidate {
 struct OracleBody {
     name: String,
     file: String,
+    #[serde(default)]
+    start: usize,
+    #[serde(default)]
+    end: usize,
+    #[serde(default)]
+    line: usize,
+    #[serde(default)]
+    initializer: bool,
+    #[serde(default)]
+    literal: bool,
 }
 
 #[derive(Deserialize)]
@@ -433,6 +446,125 @@ fn validate_cpg_corpus(
     Ok(specs.len())
 }
 
+fn byte_offset_to_line(src: &str, byte_end: usize, fallback_line: usize) -> usize {
+    if byte_end == 0 {
+        return fallback_line;
+    }
+    let clamped = byte_end.min(src.len());
+    let mut line = 1usize;
+    for b in &src.as_bytes()[..clamped] {
+        if *b == b'\n' {
+            line += 1;
+        }
+    }
+    line.max(fallback_line)
+}
+
+fn write_bodies_tsv(src_dir: &Path, bodies: &[OracleBody], out_path: &Path) -> Result<(), String> {
+    let mut file_cache: BTreeMap<String, String> = BTreeMap::new();
+    let mut lines = Vec::with_capacity(bodies.len());
+    for b in bodies {
+        let rel = b.file.replace('\\', "/");
+        let content = if let Some(cached) = file_cache.get(&rel) {
+            cached
+        } else {
+            let full = src_dir.join(&rel);
+            let text = fs::read_to_string(&full).unwrap_or_default();
+            file_cache.insert(rel.clone(), text);
+            file_cache.get(&rel).unwrap()
+        };
+        let end_line = byte_offset_to_line(content, b.end, b.line);
+        lines.push(format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            b.name, rel, b.start, b.end, b.line, end_line, b.initializer, b.literal
+        ));
+    }
+    fs::write(out_path, lines.join("\n"))
+        .map_err(|e| format!("writing {}: {e}", out_path.display()))
+}
+
+fn verify_witness_edges_observed(
+    suite_name: &str,
+    declared: &[[String; 2]],
+    observed: &BTreeSet<(String, String)>,
+) -> Result<(), String> {
+    for [from, to] in declared {
+        if !observed.contains(&(from.clone(), to.clone())) {
+            return Err(format!(
+                "witness/{suite_name}: declared edge {from} -> {to} was NOT observed during live Go execution (observed: {observed:?})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_witnesses(
+    root: &Path,
+    oracle_bin: &Path,
+    tracer_bin: &Path,
+    tmp: &Path,
+    base_env: &BTreeMap<String, String>,
+) -> Result<usize, String> {
+    let traces_path = root.join("corpora/witnesses/go/traces.json");
+    let manifest = load_witness_manifest(root, &traces_path)?;
+    for (name, spec) in &manifest {
+        let src = root.join(&spec.source_dir);
+        let mut env = base_env.clone();
+        env.insert(
+            "GO111MODULE".into(),
+            if src.join("go.mod").exists() {
+                "on"
+            } else {
+                "off"
+            }
+            .into(),
+        );
+        if let Some(cgo) = spec.cgo {
+            env.insert("CGO_ENABLED".into(), if cgo { "1" } else { "0" }.into());
+        }
+
+        let oracle_stdout = run_cmd(
+            oracle_bin,
+            &[src.to_string_lossy().into_owned(), spec.build_tags.clone()],
+            &src,
+            &env,
+        )?;
+        let oracle: OracleOutput = serde_json::from_str(&oracle_stdout)
+            .map_err(|e| format!("witness/{name}: parsing oracle json: {e}"))?;
+        let bodies: BTreeSet<&str> = oracle.bodies.iter().map(|b| b.name.as_str()).collect();
+        for body in spec.all_bodies() {
+            if !bodies.contains(body.as_str()) {
+                return Err(format!(
+                    "witness/{name}: body {body:?} not found in Go oracle bodies"
+                ));
+            }
+        }
+
+        let bodies_tsv = tmp.join(format!("go-wit-bodies-{name}.tsv"));
+        write_bodies_tsv(&src, &oracle.bodies, &bodies_tsv)?;
+
+        let mut targs = vec![
+            src.to_string_lossy().into_owned(),
+            spec.build_tags.clone(),
+            bodies_tsv.to_string_lossy().into_owned(),
+        ];
+        targs.extend(spec.args.iter().cloned());
+
+        let stdout = run_cmd(tracer_bin, &targs, &src, &env)
+            .map_err(|e| format!("witness/{name}: live tracer failed: {e}"))?;
+        let mut observed = BTreeSet::new();
+        for line in stdout.lines() {
+            if let Some(rest) = line.strip_prefix("EDGE\t") {
+                if let Some((caller, callee)) = rest.split_once('\t') {
+                    observed.insert((caller.to_string(), callee.to_string()));
+                }
+            }
+        }
+        verify_witness_edges_observed(name, &spec.observed_paths, &observed)?;
+    }
+    Ok(manifest.len())
+}
+
 fn run_in_container(root: &Path) -> Result<(), String> {
     let runtime = ["docker", "podman"]
         .into_iter()
@@ -531,6 +663,7 @@ fn run() -> Result<(), String> {
 
     let tmp = TempDir::new("ckg-go-validate")?;
     let oracle_bin = tmp.path().join("oracle");
+    let tracer_bin = tmp.path().join("tracer");
     let go_bin = Path::new("go");
     run_cmd(
         go_bin,
@@ -545,23 +678,65 @@ fn run() -> Result<(), String> {
         &root,
         &base_env,
     )?;
+    run_cmd(
+        go_bin,
+        &[
+            "build".into(),
+            "-o".into(),
+            tracer_bin.to_string_lossy().into_owned(),
+            root.join("toolchains/go/tracer/main.go")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+        &root,
+        &base_env,
+    )?;
 
     for (name, case) in &cases {
         validate_reachability_case(&reach_corpus, name, case, &oracle_bin, tmp.path(), &base_env)
             .map_err(|e| format!("{name}: {e}"))?;
     }
     let cpg_count = validate_cpg_corpus(&cpg_corpus, tmp.path(), &base_env)?;
+    let witness_count = validate_witnesses(&root, &oracle_bin, &tracer_bin, tmp.path(), &base_env)?;
     let cross = cases.values().filter(|c| c.cross_compile.is_some()).count();
     let go_ver = run_cmd(go_bin, &["version".into()], &root, &base_env)?;
     println!(
-        "reachability: {} configurations passed ({} native, {} cross-builds); cpg: {} Go specs compiled cleanly with {}",
+        "reachability: {} configurations passed ({} native, {} cross-builds); cpg: {} Go specs compiled cleanly; witnesses: {} Go suites live-traced with {}",
         cases.len(),
         cases.len() - cross,
         cross,
         cpg_count,
+        witness_count,
         go_ver.trim()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unobserved_go_witness_edge_fails_verification() {
+        let observed = BTreeSet::from([("Invoke".to_string(), "Target".to_string())]);
+        assert!(verify_witness_edges_observed(
+            "direct",
+            &[["Invoke".into(), "Target".into()]],
+            &observed
+        )
+        .is_ok());
+        let err = verify_witness_edges_observed(
+            "direct",
+            &[
+                ["Invoke".into(), "Target".into()],
+                ["Invoke".into(), "Ghost".into()],
+            ],
+            &observed,
+        )
+        .unwrap_err();
+        assert!(err.contains("Ghost"));
+        assert!(err.contains("NOT observed"));
+    }
 }
 
 fn main() -> ExitCode {

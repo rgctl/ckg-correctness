@@ -3,132 +3,1372 @@
     "tier": "L1",
     "source_dir": "corpora/reachability/go/direct",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "Target"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "Target"
+      ]
     ]
   },
   "interface": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/interface",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "MemoryStore.Save"],
-      ["Invoke", "SQLStore.Save"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "MemoryStore.Save"
+      ],
+      [
+        "Invoke",
+        "SQLStore.Save"
+      ]
     ]
   },
   "embedded_interface": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/embedded_interface",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "A.Run"],
-      ["Invoke", "B.Run"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "A.Run"
+      ],
+      [
+        "Invoke",
+        "B.Run"
+      ]
     ]
   },
   "callback": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/callback",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "Target"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "Target"
+      ]
     ]
   },
   "callable_storage": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/callable_storage",
     "observed_paths": [
-      ["Dispatch", "Make.func1"],
-      ["Make.func1", "Worker.Run"]
+      [
+        "Dispatch",
+        "Make.func1"
+      ],
+      [
+        "Make.func1",
+        "Worker.Run"
+      ]
     ]
   },
   "function_transfers": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/function_transfers",
     "observed_paths": [
-      ["ThroughField", "FieldTarget"],
-      ["Receive", "ChannelTarget"],
-      ["Rebind", "Rebind.func1"],
-      ["Rebind.func1", "Before"],
-      ["Rebind.func1", "After"]
+      [
+        "ThroughField",
+        "FieldTarget"
+      ],
+      [
+        "Receive",
+        "ChannelTarget"
+      ],
+      [
+        "Rebind",
+        "Rebind.func1"
+      ],
+      [
+        "Rebind.func1",
+        "Before"
+      ],
+      [
+        "Rebind.func1",
+        "After"
+      ]
     ]
   },
   "activation": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/activation",
     "observed_paths": [
-      ["init", "Boot"],
-      ["Spawn", "AsyncTarget"],
-      ["Later", "DeferredTarget"]
+      [
+        "init",
+        "Boot"
+      ],
+      [
+        "Spawn",
+        "AsyncTarget"
+      ],
+      [
+        "Later",
+        "DeferredTarget"
+      ]
     ]
   },
   "initializers": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/initializers",
     "observed_paths": [
-      ["initialized", "Initialize"],
-      ["Initialize", "hook.func1"],
-      ["hook.func1", "PackageTarget"],
-      ["init#1", "First"],
-      ["init#2", "Second"]
+      [
+        "initialized",
+        "Initialize"
+      ],
+      [
+        "Initialize",
+        "hook.func1"
+      ],
+      [
+        "hook.func1",
+        "PackageTarget"
+      ],
+      [
+        "init#1",
+        "First"
+      ],
+      [
+        "init#2",
+        "Second"
+      ]
     ]
   },
   "iteration": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/iteration",
     "observed_paths": [
-      ["RangeOver", "Sequence"],
-      ["Sequence", "Visit"]
+      [
+        "RangeOver",
+        "Sequence"
+      ],
+      [
+        "Sequence",
+        "Visit"
+      ]
     ]
   },
   "package_identity": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/package_identity",
     "observed_paths": [
-      ["main", "api.Invoke"],
-      ["api.Invoke", "api.Inner.hidden"]
+      [
+        "main",
+        "api.Invoke"
+      ],
+      [
+        "api.Invoke",
+        "api.Inner.hidden"
+      ]
     ]
   },
   "capture_pointer": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/capture_pointer",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "B"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "B"
+      ]
     ]
   },
   "capture_shadow": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/capture_shadow",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke.func1", "B"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke.func1",
+        "B"
+      ]
     ]
   },
   "range_capture": {
     "tier": "L2",
     "source_dir": "corpora/reachability/go/range_capture",
     "observed_paths": [
-      ["Sequence", "Sequence.func1"],
-      ["Sequence.func1", "Visit"]
+      [
+        "Sequence",
+        "Sequence.func1"
+      ],
+      [
+        "Sequence.func1",
+        "Visit"
+      ]
     ]
   },
   "reflection": {
     "tier": "L3",
     "source_dir": "corpora/reachability/go/reflection",
     "observed_paths": [
-      ["main", "Invoke"],
-      ["Invoke", "SQLStore.Save"]
+      [
+        "main",
+        "Invoke"
+      ],
+      [
+        "Invoke",
+        "SQLStore.Save"
+      ]
     ]
   },
   "reflect_values": {
     "tier": "L3",
     "source_dir": "corpora/reachability/go/reflect_values",
     "observed_paths": [
-      ["Indexed", "Ops.Alpha"],
-      ["Indexed", "Ops.Beta"],
-      ["Spread", "Variadic"],
-      ["UseMade", "Bridge"],
-      ["ReadBack", "Stored"]
+      [
+        "Indexed",
+        "Ops.Alpha"
+      ],
+      [
+        "Indexed",
+        "Ops.Beta"
+      ],
+      [
+        "Spread",
+        "Variadic"
+      ],
+      [
+        "UseMade",
+        "Bridge"
+      ],
+      [
+        "ReadBack",
+        "Stored"
+      ]
+    ]
+  },
+  "split_interface": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/split_interface",
+    "observed_paths": [
+      [
+        "Invoke",
+        "SQLStore.Save"
+      ]
+    ]
+  },
+  "promotion": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/promotion",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Base.Save"
+      ]
+    ]
+  },
+  "named_type": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/named_type",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Token.Save"
+      ]
+    ]
+  },
+  "empty_interface_callable": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/empty_interface_callable",
+    "observed_paths": [
+      [
+        "InvokeAny",
+        "AnyHandler"
+      ],
+      [
+        "InvokeInterface",
+        "InterfaceHandler"
+      ],
+      [
+        "SupplyOnly",
+        "StoreAny"
+      ],
+      [
+        "SupplyOnly",
+        "StoreInterface"
+      ]
+    ]
+  },
+  "empty_interface_storage": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/empty_interface_storage",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Handler"
+      ],
+      [
+        "Invoke",
+        "Store"
+      ]
+    ]
+  },
+  "included_dependency": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/external_callback",
+    "observed_paths": [
+      [
+        "DependencyInvoke",
+        "Target"
+      ],
+      [
+        "Invoke",
+        "DependencyInvoke"
+      ],
+      [
+        "Invoke",
+        "ReturnedTarget"
+      ],
+      [
+        "Invoke",
+        "Supply"
+      ]
+    ]
+  },
+  "reflection_dynamic": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflection_dynamic",
+    "observed_paths": [
+      [
+        "ByName",
+        "SQLStore.Load"
+      ],
+      [
+        "ByName",
+        "SQLStore.Save"
+      ]
+    ]
+  },
+  "generic_constraint": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_constraint",
+    "observed_paths": [
+      [
+        "Invoke",
+        "First.Run"
+      ],
+      [
+        "Invoke",
+        "Second.Run"
+      ]
+    ]
+  },
+  "build_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_tags",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Default.Run"
+      ]
+    ]
+  },
+  "build_alternate": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_tags",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Alternate.Run"
+      ]
+    ],
+    "build_tags": "proofalt"
+  },
+  "reflect_input": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_input",
+    "observed_paths": [
+      [
+        "Reject",
+        "Reject.func1"
+      ],
+      [
+        "SelectName",
+        "API.Ping"
+      ]
+    ],
+    "args": [
+      "Ping",
+      "absent"
+    ]
+  },
+  "generic_receiver": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_receiver",
+    "observed_paths": [
+      [
+        "Consume",
+        "Box.Read"
+      ]
+    ]
+  },
+  "registration": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/registration",
+    "observed_paths": [
+      [
+        "Tick",
+        "events.Dispatch"
+      ],
+      [
+        "events.Dispatch",
+        "Handler"
+      ]
+    ]
+  },
+  "cgo_enabled": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_cgo",
+    "observed_paths": [
+      [
+        "Select",
+        "CgoBuild"
+      ]
+    ],
+    "cgo": true
+  },
+  "cgo_disabled": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_cgo",
+    "observed_paths": [
+      [
+        "Select",
+        "PureBuild"
+      ]
+    ],
+    "cgo": false
+  },
+  "implicit_receiver": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/implicit_receiver",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ],
+      [
+        "Stored",
+        "C"
+      ]
+    ]
+  },
+  "unnamed_formals": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/unnamed_formals",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "variadic_formals": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/variadic_formals",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "method_init": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/method_init",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.init"
+      ]
+    ]
+  },
+  "bound_receiver": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/bound_receiver",
+    "observed_paths": [
+      [
+        "Expression",
+        "W.Run"
+      ],
+      [
+        "Invoke",
+        "W.Run"
+      ],
+      [
+        "W.Run",
+        "A"
+      ],
+      [
+        "W.Run",
+        "B"
+      ],
+      [
+        "W.Run",
+        "C"
+      ]
+    ]
+  },
+  "multi_arguments": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/multi_arguments",
+    "observed_paths": [
+      [
+        "Apply",
+        "A"
+      ],
+      [
+        "Apply",
+        "B"
+      ],
+      [
+        "Invoke",
+        "Apply"
+      ],
+      [
+        "Invoke",
+        "Pair"
+      ]
+    ]
+  },
+  "receive_write": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/receive_write",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "call_binding": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/call_binding",
+    "observed_paths": [
+      [
+        "Field",
+        "B"
+      ],
+      [
+        "Qualified",
+        "B"
+      ],
+      [
+        "Result",
+        "B"
+      ]
+    ]
+  },
+  "reflect_storage": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_storage",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Target"
+      ]
+    ]
+  },
+  "makefunc_storage": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/makefunc_storage",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Bridge"
+      ]
+    ]
+  },
+  "alias_receiver": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/alias_receiver",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "alias_array_sum": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/alias_array_sum",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "struct_group": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/struct_group",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "struct_tag": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/struct_tag",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "iface_embed_anon": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/iface_embed_anon",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "generic_alias": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "generic_iface": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_iface",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "generic_chan": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_chan",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "generic_mixed": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/generic_mixed",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "import_alias": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/import_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "capture_reassign": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/capture_reassign",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Invoke.func1"
+      ],
+      [
+        "Invoke",
+        "Target"
+      ]
+    ]
+  },
+  "receive_shadow": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/receive_shadow",
+    "observed_paths": [
+      [
+        "Combined",
+        "Inner"
+      ],
+      [
+        "Combined",
+        "Outer"
+      ],
+      [
+        "InsideCase",
+        "Inner"
+      ],
+      [
+        "OutsideCase",
+        "Outer"
+      ]
+    ]
+  },
+  "exclusion_mixed": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/exclusion_mixed",
+    "observed_paths": [
+      [
+        "Entry",
+        "Leaf"
+      ],
+      [
+        "Open",
+        "Leaf"
+      ],
+      [
+        "Supply",
+        "Open"
+      ]
+    ]
+  },
+  "anon_pair": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/anon_pair",
+    "observed_paths": [
+      [
+        "Invoke",
+        "A.M"
+      ]
+    ]
+  },
+  "build_diamond_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_diamond",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B.N"
+      ],
+      [
+        "Invoke",
+        "Deep.P"
+      ],
+      [
+        "Invoke",
+        "Leaf.M"
+      ]
+    ]
+  },
+  "build_diamond_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_diamond",
+    "observed_paths": [
+      [
+        "Invoke",
+        "A.N"
+      ],
+      [
+        "Invoke",
+        "A.P"
+      ],
+      [
+        "Invoke",
+        "Leaf.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "build_nested_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_nested",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "build_nested_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_nested",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "empty_interface": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/empty_interface",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "empty_embedding": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/empty_embedding",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "shadowed_any_embedding": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/shadowed_any_embedding",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Worker.Run"
+      ]
+    ]
+  },
+  "local_shadow": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/local_shadow",
+    "observed_paths": [
+      [
+        "Invoke",
+        "A.M"
+      ]
+    ]
+  },
+  "indirect_supplier": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/indirect_supplier",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "deferred_callback": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/deferred_callback",
+    "observed_paths": [
+      [
+        "Launch",
+        "B"
+      ]
+    ]
+  },
+  "initial_callback": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/initial_callback",
+    "observed_paths": [
+      [
+        "Trigger",
+        "B"
+      ]
+    ]
+  },
+  "alias_signature": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/alias_signature",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Worker.M"
+      ]
+    ]
+  },
+  "reflect_dot_makefunc": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_dot_makefunc",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Bridge"
+      ]
+    ]
+  },
+  "build_union_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_union",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "build_union_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/build_union",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "ptr_write": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/ptr_write",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "defer_result": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/defer_result",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "reflect_formal": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_formal",
+    "observed_paths": [
+      [
+        "Dispatch",
+        "B"
+      ]
+    ]
+  },
+  "reflect_return": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_return",
+    "observed_paths": [
+      [
+        "Dispatch",
+        "B"
+      ]
+    ]
+  },
+  "array_len": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/array_len",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "parens_type": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/parens_type",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "interface_order": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/interface_order",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "nested_alias": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/nested_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "provider_full": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/provider_var",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "alternating_alias_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/alternating_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "V.M"
+      ]
+    ]
+  },
+  "alternating_alias_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/alternating_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "supplied_makefunc": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/supplied_makefunc",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Bridge"
+      ]
+    ]
+  },
+  "sig_alias": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/sig_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "conditional_promotion_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/conditional_promotion",
+    "observed_paths": [
+      [
+        "Invoke",
+        "DeepBody.M"
+      ]
+    ]
+  },
+  "conditional_promotion_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/conditional_promotion",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Shallow.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "cgo_implicit_enabled": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/cgo_implicit",
+    "observed_paths": [
+      [
+        "Invoke",
+        "L.M"
+      ]
+    ],
+    "cgo": true
+  },
+  "cgo_implicit_disabled": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/cgo_implicit",
+    "observed_paths": [
+      [
+        "Invoke",
+        "R.M"
+      ]
+    ],
+    "cgo": false
+  },
+  "import_var": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/import_var",
+    "observed_paths": [
+      [
+        "Invoke",
+        "shared.B"
+      ]
+    ]
+  },
+  "bare_return": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/bare_return",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "builtin_aliases": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/builtin_aliases",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "raw_sig": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/raw_sig",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "import_names": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/import_names",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ]
+  },
+  "tagged_alias_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/tagged_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "V.M"
+      ]
+    ]
+  },
+  "tagged_alias_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/tagged_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "W.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "makefunc_var": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/makefunc_var",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Bridge"
+      ]
+    ]
+  },
+  "reflect_bound_call": {
+    "tier": "L3",
+    "source_dir": "corpora/reachability/go/reflect_bound_call",
+    "observed_paths": [
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "qualified_local_type": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/qualified_local_type",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Writer.Save"
+      ]
+    ]
+  },
+  "method_expr_receiver": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/method_expr_receiver",
+    "observed_paths": [
+      [
+        "W.Invoke",
+        "A"
+      ],
+      [
+        "W.Invoke",
+        "B"
+      ]
+    ]
+  },
+  "promoted_build_default": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/promoted_build",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Right.M"
+      ]
+    ]
+  },
+  "promoted_build_alpha": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/promoted_build",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Left.M"
+      ]
+    ],
+    "build_tags": "alpha"
+  },
+  "callback_supply_distinct": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/callback_supply_distinct",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Load"
+      ],
+      [
+        "Invoke",
+        "Save"
+      ],
+      [
+        "One",
+        "Invoke"
+      ],
+      [
+        "Two",
+        "Invoke"
+      ]
+    ]
+  },
+  "shadowed_indexed_calls": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/shadowed_indexed_calls",
+    "observed_paths": [
+      [
+        "Indexed",
+        "Identity"
+      ],
+      [
+        "IndexedIdentifier",
+        "Identity"
+      ],
+      [
+        "Shadowed",
+        "helper"
+      ]
+    ]
+  },
+  "known_nil_callable": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/known_nil_callable",
+    "observed_paths": [
+      [
+        "Deferred.func1",
+        "B"
+      ],
+      [
+        "Escape",
+        "B"
+      ],
+      [
+        "Reassign",
+        "B"
+      ],
+      [
+        "Shadow",
+        "B"
+      ]
+    ]
+  },
+  "interface_direct_callbacks": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/interface_direct_callbacks",
+    "observed_paths": [
+      [
+        "W.apply",
+        "A"
+      ],
+      [
+        "W.apply",
+        "B"
+      ],
+      [
+        "direct",
+        "W.apply"
+      ],
+      [
+        "indirect",
+        "W.apply"
+      ]
+    ]
+  },
+  "returned_func_callback": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/returned_func_callback",
+    "observed_paths": [
+      [
+        "Invoke",
+        "A"
+      ],
+      [
+        "Invoke",
+        "B"
+      ]
+    ]
+  },
+  "dot_import_alias": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/dot_import_alias",
+    "observed_paths": [
+      [
+        "Invoke",
+        "Worker.M"
+      ]
+    ]
+  },
+  "blank_initializers": {
+    "tier": "L2",
+    "source_dir": "corpora/reachability/go/blank_initializers",
+    "observed_paths": [
+      [
+        "_#1",
+        "First"
+      ],
+      [
+        "_#2",
+        "Second"
+      ],
+      [
+        "init#1",
+        "Second"
+      ],
+      [
+        "init#2",
+        "Second"
+      ]
     ]
   }
 }

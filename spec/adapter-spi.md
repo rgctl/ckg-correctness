@@ -56,6 +56,11 @@ For each requested track, `ckg-conformance` spawns the adapter executable with:
 - **Non-zero exit code or missing/invalid JSON:** Treated as a hard failure; `ckg-conformance` surfaces captured `stderr` and exits non-zero.
 - **Partial CPG layer support:** If an analyzer does not compute a CPG edge family (for example, a call-graph-only analyzer with no CFG or PDG layer), the adapter emits `status: "unsupported"` for contracts in unsupported families. `ckg-conformance cpg eval` records `coverage = 0` and counts positive assertions as `FN` transparently — never waiving assertions.
 
+### 2.1 Batched Per-Language CPG Evaluation
+
+- **Single-invocation contract:** For the `cpg` track, `ckg-conformance` invokes `<binary> [args...] cpg --root <CORPUS_ROOT> --language <LANG> --out <SUBMISSION_JSON>` **once per language** rather than once per spec file. Adapters that can index an entire language directory in a single batched pass (emitting CFG, PDG data/control dependence, Call, and DAG edges into one `canonical_graph.json`) avoid per-spec or per-function subprocess overhead while remaining completely backwards-compatible with adapters that analyze files individually internally.
+- **Per-spec projection isolation:** When using `ckg_conformance::spi::AnalyzerProvider::analyze_cpg`, the SDK stages all specs under `corpora/cpg/<lang>/` into one workspace and invokes `analyze_cpg` once. Edges are projected strictly within each spec's own `(file, site)` scope so cross-file edges cannot leak between contracts, producing identical Recall, Sanity, Coverage, and Exhaustive Precision to single-file evaluation.
+
 ## 3. CLI Usage
 
 ```sh
