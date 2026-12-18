@@ -1,12 +1,19 @@
 use ckg_conformance::{
     adapter::AdapterConfig,
-    cpg::{evaluate_cpg, validate_cpg_corpora, CpgSubmission},
+    cpg::{collect_cpg_corpora_validation, evaluate_cpg, CpgSubmission},
     matrix::Registry,
-    reachability::{check, evaluate_bundle, load_manifest, ReachabilityBundle, Submission},
+    reachability::{
+        check, evaluate_bundle, load_manifest, load_obligation_registry,
+        validate_obligation_traceability, ReachabilityBundle, Submission,
+    },
     report::{detect_conformance_version, ComparisonReport, MergedScorecard, Scorecard},
-    witness::{evaluate_witness, load_witness_manifest, WitnessSubmission},
+    witness::{
+        evaluate_witness, load_witness_manifest, validate_static_witness_consistency,
+        validate_witness_coverage, WitnessSubmission,
+    },
 };
 use std::{
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -77,9 +84,12 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
         i += 1;
     }
     let registry = Registry::load(&root)?;
-    let cpg_specs = validate_cpg_corpora(&root, &registry)?;
+    let (cpg_specs, mut covered_constructs_by_lang) =
+        collect_cpg_corpora_validation(&root, &registry)?;
 
     let mut total_reach_cases = 0usize;
+    let mut total_obligations = 0usize;
+    let mut reach_cases_by_lang = BTreeMap::new();
     let reach_root = root.join("corpora/reachability");
     if reach_root.is_dir() {
         let mut dirs: Vec<PathBuf> = fs::read_dir(&reach_root)
@@ -100,7 +110,40 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
             }
             let manifest_path = dir.join("expectations.json");
             let cases = load_manifest(&manifest_path)?;
+            let obligations = load_obligation_registry(&root, lang)?;
+            validate_obligation_traceability(lang, &obligations, &cases)?;
+            if let Some(catalog) = registry.constructs.get(lang) {
+                let covered = covered_constructs_by_lang
+                    .entry(lang.to_string())
+                    .or_default();
+                for (case_name, fixture) in &cases {
+                    for c in &fixture.constructs {
+                        if !catalog.constructs.contains(c) {
+                            return Err(format!(
+                                "corpora/reachability/{lang}/expectations.json ({case_name}): construct {c:?} not listed in spec/constructs/{lang}.toml"
+                            ));
+                        }
+                        covered.insert(c.clone());
+                    }
+                }
+            }
+            total_obligations += obligations.obligations.len();
             total_reach_cases += cases.len();
+            reach_cases_by_lang.insert(lang.to_string(), cases);
+        }
+    }
+
+    // Bidirectional construct catalog coverage across CPG ∪ Reachability.
+    for (lang, catalog) in &registry.constructs {
+        let covered = covered_constructs_by_lang
+            .get(lang)
+            .cloned()
+            .unwrap_or_else(BTreeSet::new);
+        let uncovered: Vec<_> = catalog.constructs.difference(&covered).cloned().collect();
+        if !uncovered.is_empty() {
+            return Err(format!(
+                "spec/constructs/{lang}.toml: uncovered constructs across CPG ∪ Reachability: {uncovered:?}"
+            ));
         }
     }
 
@@ -125,6 +168,10 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
             }
             let witness_path = dir.join("traces.json");
             let suites = load_witness_manifest(&root, &witness_path)?;
+            if let Some(cases) = reach_cases_by_lang.get(lang) {
+                validate_witness_coverage(lang, cases, &suites)?;
+                validate_static_witness_consistency(lang, cases, &suites)?;
+            }
             total_witness_suites += suites.len();
         }
     }
@@ -143,11 +190,12 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
         }
     }
     println!(
-        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} reachability cases, {} witness suites",
+        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} reachability cases, {} obligations, {} witness suites",
         registry.contracts.len(),
         registry.languages.len(),
         cpg_specs,
         total_reach_cases,
+        total_obligations,
         total_witness_suites,
     );
     Ok(())
@@ -804,22 +852,23 @@ mod tests {
     #[test]
     fn repo_registry_matrix_and_corpora_validate_cleanly() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        cmd_validate(&["--root".into(), root.display().to_string()]).unwrap();
         let registry = Registry::load(root).unwrap();
         assert_eq!(registry.contracts.len(), 41);
         assert_eq!(registry.languages.len(), 24);
-        let cpg_specs = validate_cpg_corpora(root, &registry).unwrap();
+        let (cpg_specs, _) = collect_cpg_corpora_validation(root, &registry).unwrap();
         assert_eq!(cpg_specs, 59);
         let go_reach = load_manifest(&root.join("corpora/reachability/go/expectations.json")).unwrap();
         assert_eq!(go_reach.len(), 117);
         let java_reach =
             load_manifest(&root.join("corpora/reachability/java/expectations.json")).unwrap();
-        assert_eq!(java_reach.len(), 43);
+        assert_eq!(java_reach.len(), 71);
         let go_witness =
             load_witness_manifest(root, &root.join("corpora/witnesses/go/traces.json")).unwrap();
-        assert_eq!(go_witness.len(), 15);
+        assert_eq!(go_witness.len(), 106);
         let java_witness =
             load_witness_manifest(root, &root.join("corpora/witnesses/java/traces.json")).unwrap();
-        assert_eq!(java_witness.len(), 20);
+        assert_eq!(java_witness.len(), 68);
     }
 
     #[test]

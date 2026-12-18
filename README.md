@@ -24,11 +24,11 @@ See [docs/architecture.md](docs/architecture.md) for the full system architectur
    - Tool-agnostic language construct catalogs under `spec/constructs/` ([Go](spec/constructs/go.toml), [Java](spec/constructs/java.toml)) and compiler-validated `@site` / `@assert` specs under `corpora/cpg/go/` (30 Go specs) and `corpora/cpg/java/` (29 Java specs across `--release 8/14/25`).
 
 2. **Conservative Runtime Reachability Soundness (`reachability`)**
-   - [Generic proof](spec/reachability/proofs/runtime-reachability.md), [Go obligations](spec/reachability/proofs/languages/go.md), [Java obligations](spec/reachability/proofs/languages/java.md), [submission format](spec/reachability/format.md), and [submission schema](spec/reachability/submission.schema.json).
-   - Multi-file build-boundary corpora under [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) (117 Go configurations: 115 native + 2 cross-builds) and [corpora/reachability/java/expectations.json](corpora/reachability/java/expectations.json) (43 Java configurations across `--release 8/11/16/17/21/25`, JPMS, and Multi-Release overlays), tagged `L1`/`L2`/`L3` with `forbidden_targets` negative controls.
+   - [Generic proof](spec/reachability/proofs/runtime-reachability.md), [Go obligations](spec/reachability/proofs/languages/go.md), [Java obligations](spec/reachability/proofs/languages/java.md), machine-readable obligation registries ([Go](spec/reachability/obligations/go.toml), [Java](spec/reachability/obligations/java.toml)), [submission format](spec/reachability/format.md), and [submission schema](spec/reachability/submission.schema.json).
+   - Multi-file build-boundary corpora under [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) (117 Go configurations: 115 native + 2 cross-builds) and [corpora/reachability/java/expectations.json](corpora/reachability/java/expectations.json) (71 Java configurations across `--release 8/11/16/17/21/25`, JLS 25 JEPs 506/511/512/513, JPMS, and Multi-Release overlays), tagged `L1`/`L2`/`L3` with bidirectional obligation mapping, per-case `forbidden_targets` negative controls, and witness-or-exemption accounting.
 
 3. **Dynamic Witness Recall (`dynamic_witness`, Phase 2 — separate track)**
-   - [Dynamic witness schema v1](spec/dynamic_witness.schema.json) and traced execution manifests under [corpora/witnesses/go/traces.json](corpora/witnesses/go/traces.json) (15 Go witness suites) and [corpora/witnesses/java/traces.json](corpora/witnesses/java/traces.json) (20 Java witness suites), scored independently of static CFG/PDG/Sanity.
+   - [Dynamic witness schema v1](spec/dynamic_witness.schema.json) and live-traced execution manifests under [corpora/witnesses/go/traces.json](corpora/witnesses/go/traces.json) (106 Go witness suites + 11 exempt non-executable configs) and [corpora/witnesses/java/traces.json](corpora/witnesses/java/traces.json) (68 Java witness suites + 3 exempt non-executable configs), verified against live runtime call-edge tracers (`go/ast` & `jdk.jdi`) and cross-checked for static-vs-witness consistency.
 
 ## Run the Checks
 
@@ -42,7 +42,7 @@ RUSTFLAGS="-D warnings" cargo build --locked --bins
 # 2. Validate schemas, contracts, 24-language matrix, construct coverage, and corpora
 cargo run --locked --bin ckg-conformance -- validate
 
-# 3. Validate Go (117 reachability, 30 CPG) and Java (43 reachability, 29 CPG, 20 witness) corpora with their compilers
+# 3. Validate Go (117 reachability, 30 CPG, 106 live witnesses) and Java (71 reachability, 29 CPG, 68 live witnesses) corpora with their compilers & tracers
 cargo run --locked --bin go-toolchain-validate
 cargo run --locked --bin java-toolchain-validate
 # Or hermetically inside pinned OCI containers (requires docker or podman):

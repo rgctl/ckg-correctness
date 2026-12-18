@@ -23,12 +23,12 @@ This repository (`ckg-correctness`) is the **standalone, impartial, tool-agnosti
 | --- | --- |
 | `docs/architecture.md` | System architecture, end-to-end evaluation flow, scoring model, and 5-layer verification pipeline |
 | `spec/canonical_graph.schema.json`, `spec/contracts.toml`, `spec/matrix.toml`, `spec/constructs/` | #293 CPG conformance contract, 24-language matrix, and construct catalogs |
-| `spec/reachability/` | Conservative runtime reachability schema, format, and proof documents |
+| `spec/reachability/` | Conservative runtime reachability schema, format, machine-readable obligation registries (`obligations/*.toml`), and proof documents |
 | `corpora/cpg/<lang>/` | Single-file `@site` / `@assert` CPG specs (`go`: 30 specs; `java`: 29 specs) |
-| `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` (`go`: 117 configs; `java`: 43 configs) |
-| `corpora/witnesses/<lang>/` | Dynamically traced runtime witness suites (`traces.json`: `go`: 15 suites; `java`: 20 suites) |
-| `runner/` | Impartial `ckg_conformance` library (`lib.rs`, `spi.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
-| `toolchains/<lang>/` | Standalone compiler/oracle validators (`go-toolchain-validate`, `java-toolchain-validate`, oracles, Containerfiles) |
+| `corpora/reachability/<lang>/` | Multi-file build-boundary reachability fixtures and `expectations.json` (`go`: 117 configs; `java`: 71 configs) |
+| `corpora/witnesses/<lang>/` | Live-traced runtime witness suites (`traces.json`: `go`: 106 suites; `java`: 68 suites) |
+| `runner/` | Impartial `ckg_conformance` library (`lib.rs`, `spi.rs`, `finite_model.rs`, `mutation_tests.rs`) and `ckg-conformance` evaluator CLI (`main.rs`) |
+| `toolchains/<lang>/` | Standalone compiler/oracle/live-tracer validators (`go-toolchain-validate`, `java-toolchain-validate`, oracles, tracers, Containerfiles) |
 | `adapters/` | Mathematical adversarial baselines (`empty-graph-adapter`, `complete-graph-adapter`) |
 
 See [docs/architecture.md](docs/architecture.md) for the full architecture and evaluation flow, and [CONTRIBUTING.md](CONTRIBUTING.md) for spec-authoring rules and fixture templates.

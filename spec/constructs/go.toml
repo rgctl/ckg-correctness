@@ -30,4 +30,9 @@ constructs = [
   "func_literal_closure",
   "go_statement",
   "reflect_method_call",
+  "build_constraints",
+  "cgo_import",
+  "package_init_function",
+  "range_func_iterator",
+  "reflect_makefunc",
 ]

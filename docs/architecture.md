@@ -78,8 +78,10 @@ This document describes the architecture of `ckg-correctness`, the end-to-end fl
 | [runner/witness.rs](../runner/witness.rs) | Dynamic witness manifest loader and recall-only evaluator. |
 | [runner/report.rs](../runner/report.rs) | Scorecard counters, metric computation, JSON/Markdown rendering, multi-track `--merge`, and multi-tool `--compare`. |
 | [runner/spi.rs](../runner/spi.rs) | Impartial Rust SDK (`AnalyzerProvider`, workspace staging, Go oracle anchoring, `@site` and `RawBlockCfg` projection, uniform CLI). |
-| [runner/finite_model.rs](../runner/finite_model.rs) | Exhaustive finite-model unit test verifying reachability closure and exclusion soundness over all 512 edge relations on 3 bodies. |
-| [toolchains/go/](../toolchains/go/validate.rs) | `go-toolchain-validate`, `go/types` oracle, and hermetic OCI container definition. |
+| [runner/finite_model.rs](../runner/finite_model.rs) | Exhaustive finite-model proof checks verifying `S1`–`S5` and `T1`–`T2` reachability theorems over bounded 3-body graphs. |
+| [runner/mutation_tests.rs](../runner/mutation_tests.rs) | Deterministic single-edge mutation non-vacuity tests across all CPG specs and reachability cases. |
+| [toolchains/go/](../toolchains/go/validate.rs) | `go-toolchain-validate`, `go/types` oracle, live `go/ast` witness tracer, and hermetic OCI container definition. |
+| [toolchains/java/](../toolchains/java/validate.rs) | `java-toolchain-validate`, JDK Compiler Tree API oracle, live `jdk.jdi` witness tracer, and hermetic JDK 25 OCI container definition. |
 | [adapters/](../adapters/empty_graph/main.rs) | Adversarial baselines (`empty-graph-adapter`, `complete-graph-adapter`) used as CI anti-gaming invariants. |
 
 ---
@@ -90,9 +92,9 @@ This document describes the architecture of `ckg-correctness`, the end-to-end fl
 
 | Track | Ground Truth | Assertions Evaluated | Current Go Corpus |
 | --- | --- | --- | --- |
-| **`cpg`** | Inline `@contract`, `@constructs`, `@min_lang_version`, `@site`, `@assert` directives in compilable single-file specs | Transitive: `CFG_PATH` / `NO_CFG_PATH`, `DAG_DEP` / `NO_DAG_DEP`<br>Direct: `DATA_DEP` / `NO_DATA_DEP`, `CTRL_DEP` / `NO_CTRL_DEP`, `CALL_EDGE` / `NO_CALL_EDGE` | Go: 30 specs (25 constructs)<br>Java: 29 specs (40 constructs, `--release 8/14/25`) |
-| **`reachability`** | Multi-file fixtures + `expectations.json` cross-checked against compiler oracles (`go/types`, JDK Compiler Tree API) and native execution | Path & `@call` invocation-site positives (`sites`), negative controls (`forbidden_targets`), and explicit safe exclusions (`excluded_targets` requiring `ExcludedUnderPremises`) | Go: 117 configs (`115` native + `2` cross-builds)<br>Java: 43 configs (`--release 8/11/16/17/21/25`, JPMS, Multi-Release) |
-| **`dynamic_witness`** | `traces.json` recording runtime-observed caller-to-callee paths | Recall-only check over observed paths (strictly separated from static CFG/PDG/Sanity scoring) | Go: 15 suites<br>Java: 20 suites |
+| **`cpg`** | Inline `@contract`, `@constructs`, `@min_lang_version`, `@site`, `@assert` directives in compilable single-file specs | Transitive: `CFG_PATH` / `NO_CFG_PATH`, `DAG_DEP` / `NO_DAG_DEP`<br>Direct: `DATA_DEP` / `NO_DATA_DEP`, `CTRL_DEP` / `NO_CTRL_DEP`, `CALL_EDGE` / `NO_CALL_EDGE` | Go: 30 specs (30 catalog constructs across CPG ∪ Reachability)<br>Java: 29 specs (62 catalog constructs across CPG ∪ Reachability, `--release 8/14/25`) |
+| **`reachability`** | Multi-file fixtures + `expectations.json` cross-checked against compiler oracles (`go/types`, JDK Compiler Tree API), machine-readable obligation registries (`spec/reachability/obligations/*.toml`), and native execution | Path & `@call` invocation-site positives (`sites`), negative controls (`forbidden_targets`), and explicit safe exclusions (`excluded_targets` requiring `ExcludedUnderPremises`) | Go: 117 configs (`115` native + `2` cross-builds; 14 obligations)<br>Java: 71 configs (`--release 8/11/16/17/21/25`, JLS 25 JEPs 506/511/512/513, JPMS, Multi-Release; 14 obligations) |
+| **`dynamic_witness`** | `traces.json` live-verified against runtime call-edge tracers (`go/ast` entry probes & `jdk.jdi` `MethodEntryRequest`) and cross-checked against `expectations.json` | Recall-only check over live-traced runtime paths (100% executable reachability coverage; non-executable cases require an explicit `witness_exempt_reason`) | Go: 106 live-traced suites (+11 exempt)<br>Java: 68 live-traced suites (+3 exempt) |
 
 ---
 
@@ -140,7 +142,7 @@ flowchart LR
         - `ReachabilityModel::Graph` (SDK runs BFS over raw analyzer edges to preserve multi-hop helper paths), or
         - `ReachabilityModel::Query` (native `PairQuerySession` preserving exact `Candidate` / `Excluded` / `Unknown` verdicts and per-site `invocation_site_targets`).
    - **`witness` (`execute_witness`):**
-     Stages each of the 15 traced suites, anchors bodies via the compiler oracle, and checks reachability of every dynamically observed `(caller, callee)` pair.
+     Stages each traced suite (`106` Go / `68` Java), anchors bodies via the compiler oracle, and checks reachability of every dynamically observed `(caller, callee)` pair.
 4. **Provenance check & scoring (`cpg eval`, `reachability eval`, `witness eval`):**
    `ckg-conformance` validates the submission schema, enforces that `tool.name` (and pinned `tool.version`, if configured) match `.adapter.toml`, evaluates all assertions, and writes per-track JSON/Markdown scorecards plus optional merged (`report --merge`) or side-by-side (`report --compare`) reports.
 
@@ -170,14 +172,15 @@ Enforced on every PR in [.github/workflows/ci.yml](../.github/workflows/ci.yml):
 
 1. **Tool-Agnostic Isolation Gate:**
    CI greps across `runner/`, `spec/` contracts/schemas/matrix/constructs/SPI, `toolchains/`, and `adapters/` to verify zero analyzer-specific references exist.
-2. **Rust Build, Unit Tests & Finite-Model Proof Check:**
-   `RUSTFLAGS="-D warnings" cargo test --locked && RUSTFLAGS="-D warnings" cargo build --locked --bins` verifies the runner, SPI SDK (`runner/spi.rs`), and the exhaustive 3-body finite-model reachability theorem check (`runner/finite_model.rs`).
-3. **Schema, Matrix & Corpus Validation (`ckg-conformance validate`):**
-   Validates all 3 JSON schemas, 41 contracts, 24-language matrix completeness, Go construct catalog coverage (`25/25`), `@site`/`@assert` syntax, and ensures every spec contains both positive and negative assertions.
-4. **Compiler & Runtime Oracle Validation (`go-toolchain-validate` & `java-toolchain-validate`):**
+2. **Rust Build, Unit Tests, Finite-Model Proofs & Mutation Testing:**
+   `RUSTFLAGS="-D warnings" cargo test --locked && RUSTFLAGS="-D warnings" cargo build --locked --bins` verifies the runner, SPI SDK (`runner/spi.rs`, including single-invocation batched CPG mode), exhaustive finite-model verification of `S1`–`S5` and `T1`–`T2` (`runner/finite_model.rs`), and deterministic single-edge mutation non-vacuity across all CPG specs and reachability cases (`runner/mutation_tests.rs`).
+3. **Closed-Loop Coverage & Consistency Gates (`ckg-conformance validate`):**
+   Validates all 3 JSON schemas, 41 contracts, 24-language matrix completeness, bidirectional proof-obligation traceability (`spec/reachability/obligations/<lang>.toml` ↔ `expectations.json`), bidirectional construct catalog coverage across `CPG ∪ Reachability` (`spec/constructs/<lang>.toml`), per-case positive/negative anti-gaming controls, 100% witness-or-exemption accounting (`traces.json` vs `witness_exempt_reason`), and static-vs-witness soundness/grounding consistency.
+4. **Compiler, Oracle & Live Runtime Witness Validation (`go-toolchain-validate` & `java-toolchain-validate`):**
    - Compiles all 30 Go CPG specs and 29 Java CPG specs (batched at JDK 25 plus per-release `javac --release <N>` verification).
-   - Runs independent compiler oracles (`go/types` and JDK Compiler Tree API `JavaOracle`) across all 117 Go and 43 Java reachability configs, verifying contracts, conformers, and `@call` anchors against `expectations.json`.
-   - Executes all native reachability fixtures (`go run` / `java`) to verify printed stdout witnesses match expectations; cross-compiles Go `GOOS`/`GOARCH` targets and verifies Java JPMS + Multi-Release overlays (`META-INF/versions/17`).
+   - Runs independent compiler oracles (`go/types` and JDK Compiler Tree API `JavaOracle`) across all 117 Go and 71 Java reachability configs, verifying contracts, conformers, and `@call` anchors against `expectations.json`.
+   - Executes all native reachability fixtures (`go run` / `java`) to verify printed stdout witnesses match expectations; cross-compiles Go `GOOS`/`GOARCH` targets and verifies Java JPMS + Multi-Release overlays (`META-INF/versions/11`, `17`, `21`).
+   - Runs live runtime call-edge tracers (`toolchains/go/tracer/main.go` using `go/ast` zero-newline entry probes and `toolchains/java/tracer/JavaWitnessTracer.java` using `jdk.jdi` `MethodEntryRequest`) across all 106 Go and 68 Java witness suites, asserting `declared_witness_edges ⊆ observed_runtime_edges`.
    - Runs hermetically in CI via [toolchains/go/Containerfile](../toolchains/go/Containerfile) and [toolchains/java/Containerfile](../toolchains/java/Containerfile) mounted read-only.
 5. **Adversarial Anti-Gaming Baselines & SPI Smoke Tests:**
    Runs `empty-graph-adapter` (`--assert-baseline empty`: 0% Recall, 100% Sanity) and `complete-graph-adapter` (`--assert-baseline complete`: 100% Recall, 0% Sanity) across all 3 tracks (`cpg`, `reachability`, `witness`) — both directly and through `.adapter.toml` via `adapter check` / `adapter run` / `report --compare`.

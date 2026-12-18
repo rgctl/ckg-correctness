@@ -1,0 +1,249 @@
+# Machine-readable Go reachability proof obligation registry.
+# Mirrors spec/reachability/proofs/runtime-reachability.md,
+# spec/reachability/proofs/languages/go.md, and
+# spec/reachability/go-obligation-inventory.md.
+
+language = "go"
+
+[obligations.S1]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "blank_initializers",
+  "initializers",
+  "method_init",
+  "package_identity",
+  "qualified_local_type",
+]
+
+[obligations.S2]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "direct",
+  "empty_interface_callable",
+  "empty_interface_storage",
+  "empty_interface_supplier",
+]
+
+[obligations.S3]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "direct",
+  "exclusion_mixed",
+  "interface",
+]
+
+[obligations.S4]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "corpus"
+cases = [
+  "boundary_alias_identity",
+  "boundary_emb_owner",
+  "empty_interface_supplier",
+  "external_callback",
+  "included_dependency",
+  "outside_supplier",
+  "partial_supplier",
+  "provider_partial",
+  "reflect_external",
+  "returned_interface",
+]
+
+[obligations.S5]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#3-language-and-graph-obligations"
+scope = "analyzer_internal"
+cases = []
+
+[obligations.T1]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#4-proof"
+scope = "corpus"
+cases = [
+  "direct",
+  "exclusion_mixed",
+]
+
+[obligations.T2]
+proof_section = "spec/reachability/proofs/runtime-reachability.md#4-proof"
+scope = "corpus"
+cases = [
+  "alternating_alias_alpha",
+  "alternating_alias_default",
+  "build_alternate",
+  "build_default",
+  "build_diamond_alpha",
+  "build_diamond_default",
+  "build_nested_alpha",
+  "build_nested_default",
+  "build_union_alpha",
+  "build_union_default",
+  "cgo_disabled",
+  "cgo_enabled",
+  "cgo_implicit_disabled",
+  "cgo_implicit_enabled",
+  "conditional_promotion_alpha",
+  "conditional_promotion_default",
+  "linux_amd64",
+  "promoted_build_alpha",
+  "promoted_build_default",
+  "tagged_alias_alpha",
+  "tagged_alias_default",
+  "windows_arm64",
+]
+
+[obligations.GO-I]
+proof_section = "spec/reachability/proofs/languages/go.md#go-i"
+scope = "corpus"
+cases = [
+  "alias_array_sum",
+  "alias_receiver",
+  "alias_signature",
+  "anon_pair",
+  "array_len",
+  "builtin_aliases",
+  "dot_import_alias",
+  "embedded_interface",
+  "empty_embedding",
+  "empty_interface",
+  "generic_alias",
+  "generic_chan",
+  "generic_constraint",
+  "generic_iface",
+  "generic_mixed",
+  "generic_receiver",
+  "iface_embed_anon",
+  "import_alias",
+  "import_names",
+  "interface",
+  "interface_order",
+  "local_shadow",
+  "named_type",
+  "nested_alias",
+  "package_identity",
+  "parens_type",
+  "promotion",
+  "qualified_local_type",
+  "raw_sig",
+  "shadowed_any_embedding",
+  "sig_alias",
+  "split_interface",
+  "struct_group",
+  "struct_tag",
+]
+
+[obligations.GO-F]
+proof_section = "spec/reachability/proofs/languages/go.md#go-f"
+scope = "corpus"
+cases = [
+  "bare_return",
+  "bound_receiver",
+  "call_binding",
+  "callable_storage",
+  "callback",
+  "callback_supply_distinct",
+  "capture_pointer",
+  "capture_reassign",
+  "capture_shadow",
+  "defer_result",
+  "empty_interface_callable",
+  "empty_interface_storage",
+  "function_transfers",
+  "implicit_receiver",
+  "import_var",
+  "indirect_supplier",
+  "interface_direct_callbacks",
+  "known_nil_callable",
+  "method_expr_receiver",
+  "method_init",
+  "multi_arguments",
+  "provider_full",
+  "ptr_write",
+  "receive_shadow",
+  "receive_write",
+  "returned_func_callback",
+  "shadowed_indexed_calls",
+  "unnamed_formals",
+  "variadic_formals",
+]
+
+[obligations.GO-R]
+proof_section = "spec/reachability/proofs/languages/go.md#go-r"
+scope = "corpus"
+cases = [
+  "makefunc_storage",
+  "makefunc_var",
+  "reflect_bound_call",
+  "reflect_dot_makefunc",
+  "reflect_formal",
+  "reflect_input",
+  "reflect_return",
+  "reflect_storage",
+  "reflect_values",
+  "reflection",
+  "reflection_dynamic",
+  "supplied_makefunc",
+]
+
+[obligations.GO-A]
+proof_section = "spec/reachability/proofs/languages/go.md#go-a"
+scope = "corpus"
+cases = [
+  "activation",
+  "blank_initializers",
+  "deferred_callback",
+  "initial_callback",
+  "initializers",
+  "iteration",
+  "range_capture",
+  "registration",
+]
+
+[obligations.GO-B]
+proof_section = "spec/reachability/proofs/languages/go.md#go-b"
+scope = "corpus"
+cases = [
+  "boundary_alias_identity",
+  "boundary_emb_owner",
+  "empty_interface_supplier",
+  "external_callback",
+  "included_dependency",
+  "outside_supplier",
+  "partial_supplier",
+  "provider_partial",
+  "reflect_external",
+  "returned_interface",
+]
+
+[obligations.GO-C]
+proof_section = "spec/reachability/proofs/languages/go.md#go-c"
+scope = "corpus"
+cases = [
+  "alternating_alias_alpha",
+  "alternating_alias_default",
+  "build_alternate",
+  "build_default",
+  "build_diamond_alpha",
+  "build_diamond_default",
+  "build_nested_alpha",
+  "build_nested_default",
+  "build_union_alpha",
+  "build_union_default",
+  "cgo_disabled",
+  "cgo_enabled",
+  "cgo_implicit_disabled",
+  "cgo_implicit_enabled",
+  "conditional_promotion_alpha",
+  "conditional_promotion_default",
+  "linux_amd64",
+  "promoted_build_alpha",
+  "promoted_build_default",
+  "tagged_alias_alpha",
+  "tagged_alias_default",
+  "windows_arm64",
+]
+
+[obligations.GO-P]
+proof_section = "spec/reachability/proofs/languages/go.md#go-p"
+scope = "analyzer_internal"
+cases = []

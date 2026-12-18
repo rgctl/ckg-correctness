@@ -6,6 +6,8 @@ pub mod adapter;
 pub mod cpg;
 #[cfg(test)]
 mod finite_model;
+#[cfg(test)]
+mod mutation_tests;
 pub mod matrix;
 pub mod reachability;
 pub mod report;

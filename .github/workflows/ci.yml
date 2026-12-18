@@ -49,13 +49,13 @@ jobs:
           cargo test --locked
           cargo build --locked --bins
 
-      - name: Validate schemas, contracts, 24-language matrix, and corpora
+      - name: Validate schemas, contracts, 24-language matrix, obligations, constructs, and witness consistency
         run: cargo run --locked --bin ckg-conformance -- validate
 
-      - name: Validate Go reachability & CPG corpora with Go compiler
+      - name: Validate Go reachability, CPG, and live-traced witness corpora with Go compiler
         run: cargo run --locked --bin go-toolchain-validate
 
-      - name: Validate Java CPG, reachability, & witness corpora with JDK 25
+      - name: Validate Java CPG, reachability, and live-traced witness corpora with JDK 25
         run: cargo run --locked --bin java-toolchain-validate
 
       - name: Verify example reachability submission

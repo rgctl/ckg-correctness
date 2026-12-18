@@ -16,8 +16,9 @@ For a fixed release and module/classpath boundary, use `(T, m)` as the identity 
 3. **Method resolution (JLS §8.4.8 / §9.4.1.3):**
    - Class implementations win over interface `default` methods.
    - Among interface `default` methods, the most-specific subinterface implementation wins.
-   - `super.m()` binds directly to the resolved superclass/superinterface implementation without virtual re-dispatch to subclasses.
-   - Package-private methods in package `p` cannot be overridden by a subclass in package `q != p`.
+   - `private` methods (`invokespecial`) and package-private methods in package `p` cannot be overridden by a subclass (in any package for `private`, or in package `q != p` for package-private), whereas `protected` methods do override across packages.
+   - `super.m()` and qualified `Interface.super.m()` (JLS §15.12.1) bind directly to the resolved superclass or explicit superinterface implementation without virtual re-dispatch.
+   - Synthetic `record` component accessors (JLS §8.10.3) satisfy matching interface method contracts without an explicit method declaration.
    - `sealed` interfaces/classes restrict conformers strictly to their `permits` hierarchy, enabling sound `ExcludedUnderPremises` verdicts for non-permitted types.
 
 ## JAVA-F. Functional values, lambdas, method references, and captures
@@ -27,10 +28,10 @@ Lambda expressions (`invokedynamic`), anonymous inner classes, and method refere
 ## JAVA-A. Implicit, lifecycle, and concurrent activations
 
 Include implicit JVM activations owned by the initiating body or class lifecycle:
-- Class initialization (`static {}` `<clinit>` and static field initializers) upon first active use.
-- Instance initialization (`{}` `<instinit>` and field initializers) executed before constructor bodies, plus `super(...)` / `this(...)` constructor chaining (and in Java 25, flexible constructor prologue statements before `super(...)`).
+- Class initialization (`static {}` `<clinit>` and static field initializers) upon first active use per JLS §12.4.1 (compile-time constant `static final` reads do **not** trigger `<clinit>`; initializing a subclass initializes its superclass and any superinterface declaring `default` methods, but not purely abstract superinterfaces).
+- Instance initialization (`{}` `<instinit>` and field initializers) executed before constructor bodies, plus `super(...)` / `this(...)` constructor chaining (and in Java 25 JEP 513, flexible constructor prologue statements and field pre-initialization before `super(...)`), plus Java 25 JEP 512 instance `void main()` entrypoints.
 - `try`-with-resources implicit `AutoCloseable.close()` in reverse declaration order on normal and exceptional exits.
-- Language/library protocol callbacks: enhanced `for` (`Iterable.iterator` / `Iterator.hasNext` / `next`), string concatenation (`toString`), collection keys (`hashCode` / `equals` / `compareTo`), `Stream` pipelines, `Thread.start`, `ExecutorService.submit`, `CompletableFuture` continuations, `ForkJoinPool` / `RecursiveTask.compute`, Java 21 virtual threads (`Thread.startVirtualThread`), `Runtime.addShutdownHook`, `Cleaner.register`, and Java serialization hooks (`readObject` / `writeObject` / `readResolve`).
+- Language/library protocol callbacks: enhanced `for` (`Iterable.iterator` / `Iterator.hasNext` / `next`), string concatenation (`toString`), collection keys (`hashCode` / `equals` / `compareTo`), `Stream` pipelines, `Thread.start`, `ExecutorService.submit`, `CompletableFuture` continuations, `ForkJoinPool` / `RecursiveTask.compute`, Java 21 virtual threads (`Thread.startVirtualThread`), Java 25 JEP 506 `ScopedValue.where(...).run(...)`, `Runtime.addShutdownHook`, `Cleaner.register`, and Java serialization hooks (`readObject` / `writeObject` / `readResolve`).
 
 ## JAVA-R. Reflection, proxies, MethodHandles, and ServiceLoader
 
@@ -39,7 +40,7 @@ Account for reflective lookup and activation (`Class.forName`, `getMethod`/`getD
 ## JAVA-B and JAVA-C. Boundaries, Multi-Release JARs, JPMS, and Trusted Premises
 
 - **Omitted classpath / external suppliers (`JAVA-B`):** When an external supplier or caller is omitted from the boundary, included calls through returned callables or interfaces must retain in-boundary candidate targets.
-- **Multi-Release & JPMS build families (`JAVA-C`, `T2`):** A fixture may target different `--release <N>` levels, `module-info.java` `provides ... with ...` declarations, or Multi-Release JAR overlays (`META-INF/versions/<N>`). Each admitted build family selects its own active source files without leaking mutually exclusive release implementations across builds.
+- **Multi-Release & JPMS build families (`JAVA-C`, `T2`):** A fixture may target different `--release <N>` levels (including JLS 25 `import module` declarations per JEP 511 and instance `void main()` per JEP 512), `module-info.java` `provides ... with ...` (including `public static provider()` factory methods per JLS §7.7.4) and `opens` declarations, or Multi-Release JAR overlays (`META-INF/versions/<N>` including highest-`<=`-target fallback). Each admitted build family selects its own active source files without leaking mutually exclusive release implementations across builds.
 - **Explicit trusted premises:** Native JNI callbacks (`native` methods), dynamic runtime bytecode generation / custom `ClassLoader` injection, compile-time annotation processors (e.g., Lombok, MapStruct), and external DI framework containers (e.g., Spring, Jakarta EE) are outside core JLS static source semantics unless modeled explicitly in the declared boundary `B`.
 
 ## Obligations

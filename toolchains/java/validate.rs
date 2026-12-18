@@ -55,6 +55,14 @@ struct OracleCandidate {
 #[derive(Deserialize)]
 struct OracleBody {
     name: String,
+    file: String,
+    #[serde(default)]
+    end: usize,
+    line: usize,
+    #[serde(default)]
+    initializer: bool,
+    #[serde(default)]
+    literal: bool,
 }
 
 #[derive(Deserialize)]
@@ -431,17 +439,168 @@ fn validate_reachability_case(
     Ok(oracle.toolchain)
 }
 
+fn byte_offset_to_line(src: &str, byte_end: usize, fallback_line: usize) -> usize {
+    if byte_end == 0 {
+        return fallback_line;
+    }
+    let clamped = byte_end.min(src.len());
+    let mut line = 1usize;
+    for b in &src.as_bytes()[..clamped] {
+        if *b == b'\n' {
+            line += 1;
+        }
+    }
+    line.max(fallback_line)
+}
+
+fn write_bodies_tsv(
+    src_dir: &Path,
+    bodies: &[OracleBody],
+    out_path: &Path,
+) -> Result<(), String> {
+    let mut file_cache: BTreeMap<String, String> = BTreeMap::new();
+    let mut lines = Vec::with_capacity(bodies.len());
+    for b in bodies {
+        let rel = b.file.replace('\\', "/");
+        let content = if let Some(cached) = file_cache.get(&rel) {
+            cached
+        } else {
+            let full = src_dir.join(&rel);
+            let text = fs::read_to_string(&full).unwrap_or_default();
+            file_cache.insert(rel.clone(), text);
+            file_cache.get(&rel).unwrap()
+        };
+        let end_line = byte_offset_to_line(content, b.end, b.line);
+        lines.push(format!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            b.name, rel, b.line, end_line, b.initializer, b.literal
+        ));
+    }
+    fs::write(out_path, lines.join("\n"))
+        .map_err(|e| format!("writing {}: {e}", out_path.display()))
+}
+
+fn trace_java_witness_edges(
+    name: &str,
+    src_dir: &Path,
+    release: u32,
+    multi_release_version: Option<u32>,
+    oracle: &OracleOutput,
+    javac_bin: &Path,
+    java_bin: &Path,
+    tracer_classes: &Path,
+) -> Result<BTreeSet<(String, String)>, String> {
+    let sources = collect_java_sources(src_dir, multi_release_version)?;
+    let tmp = TempDir::new(&format!("java-wit-trace-{name}"))?;
+    let classes_dir = tmp.path().join("classes");
+    fs::create_dir_all(&classes_dir).map_err(|e| e.to_string())?;
+    let mut cargs = vec![
+        "--release".into(),
+        release.to_string(),
+        "-Xlint:-options".into(),
+        "-proc:none".into(),
+        "-g".into(),
+        "-d".into(),
+        classes_dir.to_string_lossy().into_owned(),
+    ];
+    for s in &sources {
+        cargs.push(s.to_string_lossy().into_owned());
+    }
+    run_cmd(javac_bin, &cargs, src_dir)?;
+    copy_meta_inf_services(src_dir, &classes_dir)?;
+
+    let bodies_tsv = tmp.path().join("bodies.tsv");
+    write_bodies_tsv(src_dir, &oracle.bodies, &bodies_tsv)?;
+
+    let java_home = java_bin
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|p| p.to_string_lossy().into_owned());
+
+    let mut targs = vec![
+        "-cp".into(),
+        tracer_classes.to_string_lossy().into_owned(),
+        "JavaWitnessTracer".into(),
+        "--bodies".into(),
+        bodies_tsv.to_string_lossy().into_owned(),
+    ];
+    if let Some(home) = java_home {
+        if Path::new(&home).join("bin/java").is_file() {
+            targs.push("--java-home".into());
+            targs.push(home);
+        }
+    }
+
+    let module_info = src_dir.join("module-info.java");
+    if module_info.is_file() {
+        let mod_name = parse_module_name(&module_info)?;
+        let main_class = if src_dir.join("app/Main.java").is_file() {
+            "app.Main"
+        } else {
+            "fixture.Main"
+        };
+        targs.push("--module-path".into());
+        targs.push(classes_dir.to_string_lossy().into_owned());
+        targs.push("--main".into());
+        targs.push(format!("{mod_name}/{main_class}"));
+    } else {
+        let main_class = if src_dir.join("app/Main.java").is_file() {
+            "app.Main"
+        } else {
+            "fixture.Main"
+        };
+        targs.push("--cp".into());
+        targs.push(classes_dir.to_string_lossy().into_owned());
+        targs.push("--main".into());
+        targs.push(main_class.into());
+    }
+
+    let stdout = run_cmd(java_bin, &targs, tmp.path())?;
+    let mut observed = BTreeSet::new();
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("EDGE\t") {
+            if let Some((caller, callee)) = rest.split_once('\t') {
+                observed.insert((caller.to_string(), callee.to_string()));
+            }
+        }
+    }
+    Ok(observed)
+}
+
+fn verify_witness_edges_observed(
+    suite_name: &str,
+    declared: &[[String; 2]],
+    observed: &BTreeSet<(String, String)>,
+) -> Result<(), String> {
+    for [from, to] in declared {
+        if !observed.contains(&(from.clone(), to.clone())) {
+            return Err(format!(
+                "witness/{suite_name}: declared edge {from} -> {to} was NOT observed during live JVM execution (observed: {observed:?})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_witnesses(
     root: &Path,
+    javac_bin: &Path,
     java_bin: &Path,
     oracle_classes: &Path,
+    tracer_classes: &Path,
 ) -> Result<usize, String> {
     let traces_path = root.join("corpora/witnesses/java/traces.json");
     let manifest = load_witness_manifest(root, &traces_path)?;
     for (name, spec) in &manifest {
         let src_dir = root.join(&spec.source_dir);
         let release = spec.source_release.unwrap_or(25);
-        let oracle = run_oracle(java_bin, oracle_classes, &src_dir, release, None)?;
+        let oracle = run_oracle(
+            java_bin,
+            oracle_classes,
+            &src_dir,
+            release,
+            spec.multi_release_version,
+        )?;
         let bodies: BTreeSet<&str> = oracle.bodies.iter().map(|b| b.name.as_str()).collect();
         for body in spec.all_bodies() {
             if !bodies.contains(body.as_str()) {
@@ -450,6 +609,17 @@ fn validate_witnesses(
                 ));
             }
         }
+        let observed = trace_java_witness_edges(
+            name,
+            &src_dir,
+            release,
+            spec.multi_release_version,
+            &oracle,
+            javac_bin,
+            java_bin,
+            tracer_classes,
+        )?;
+        verify_witness_edges_observed(name, &spec.observed_paths, &observed)?;
     }
     Ok(manifest.len())
 }
@@ -509,7 +679,9 @@ fn run() -> Result<(), String> {
 
     let oracle_tmp = TempDir::new("java-oracle-build")?;
     let oracle_classes = oracle_tmp.path().join("classes");
+    let tracer_classes = oracle_tmp.path().join("tracer");
     fs::create_dir_all(&oracle_classes).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&tracer_classes).map_err(|e| e.to_string())?;
     let oracle_src = root.join("toolchains/java/oracle/JavaOracle.java");
     run_cmd(
         &javac_bin,
@@ -517,6 +689,16 @@ fn run() -> Result<(), String> {
             "-d".into(),
             oracle_classes.to_string_lossy().into_owned(),
             oracle_src.to_string_lossy().into_owned(),
+        ],
+        &root,
+    )?;
+    let tracer_src = root.join("toolchains/java/tracer/JavaWitnessTracer.java");
+    run_cmd(
+        &javac_bin,
+        &[
+            "-d".into(),
+            tracer_classes.to_string_lossy().into_owned(),
+            tracer_src.to_string_lossy().into_owned(),
         ],
         &root,
     )?;
@@ -537,16 +719,49 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    let witness_count = validate_witnesses(&root, &java_bin, &oracle_classes)?;
+    let witness_count = validate_witnesses(
+        &root,
+        &javac_bin,
+        &java_bin,
+        &oracle_classes,
+        &tracer_classes,
+    )?;
 
     println!(
-        "reachability: {} Java configurations passed; cpg: {} Java specs compiled cleanly; witnesses: {} Java suites verified with {}",
+        "reachability: {} Java configurations passed; cpg: {} Java specs compiled cleanly; witnesses: {} Java suites live-traced with {}",
         manifest.len(),
         cpg_count,
         witness_count,
         toolchain,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unobserved_java_witness_edge_fails_verification() {
+        let observed = BTreeSet::from([("Main.invoke".to_string(), "Main.target".to_string())]);
+        assert!(verify_witness_edges_observed(
+            "direct",
+            &[["Main.invoke".into(), "Main.target".into()]],
+            &observed
+        )
+        .is_ok());
+        let err = verify_witness_edges_observed(
+            "direct",
+            &[
+                ["Main.invoke".into(), "Main.target".into()],
+                ["Main.invoke".into(), "Main.decoy".into()],
+            ],
+            &observed,
+        )
+        .unwrap_err();
+        assert!(err.contains("Main.decoy"));
+        assert!(err.contains("NOT observed"));
+    }
 }
 
 fn main() -> ExitCode {

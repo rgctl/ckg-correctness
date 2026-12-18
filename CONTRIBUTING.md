@@ -53,7 +53,7 @@ func Cfg01IfElseMerge(flag bool) int {
    - Control dependence: `CTRL_DEP(branch, target)`, `NO_CTRL_DEP(branch, target)`
    - Call edges: `CALL_EDGE(call_site, callee_decl)`, `NO_CALL_EDGE(call_site, decoy_decl)`
    - Declarative DAGs (transitive `A ->+ B`): `DAG_DEP(src, dst)`, `NO_DAG_DEP(src, dst)`
-4. **Construct coverage:** Tag covered constructs with `@constructs <c1>, <c2>` matching [spec/constructs/](spec/constructs/go.toml). Every construct in `spec/constructs/<lang>.toml` must be covered by at least one spec.
+4. **Construct coverage:** Tag covered constructs with `@constructs <c1>, <c2>` matching [spec/constructs/](spec/constructs/go.toml). Every construct in `spec/constructs/<lang>.toml` must be covered by at least one CPG spec or reachability case (`CPG ∪ Reachability`), enforced bidirectionally by `ckg-conformance validate`.
 5. **Batched compilation:** Keep exported function/type names unique across all files in `corpora/cpg/<lang>/` so the entire language directory compiles and analyzes in one batched pass.
 6. **Optional exhaustive micro-specs:** Add `@exhaustive true` only when every valid edge between declared sites is explicitly asserted (enables the optional Exhaustive Precision metric).
 
@@ -66,12 +66,14 @@ Use the reachability track for **multi-file build boundaries, omitted external c
 ### Rules for Go Reachability Fixtures
 1. Create a fixture directory under `corpora/reachability/go/<case_name>/` (or share an existing directory via `"directory"` when testing multiple build configurations like build tags, `cgo`, or `GOOS`/`GOARCH`).
 2. Print each entered runtime witness body name to **stdout** via `fmt.Println("<BodyName>")` (native cases only; cross-compile cases declare `"witnesses": []`).
-3. Register the case in [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) with:
+3. Register the case in [corpora/reachability/go/expectations.json](corpora/reachability/go/expectations.json) (or `corpora/reachability/<lang>/expectations.json`) with:
    - `"tier"`: `"L1"`, `"L2"`, or `"L3"`
-   - `"sites"`: required caller-to-target or caller-to-contract obligations (`"rule"` referencing `S3` or `GO-I`/`GO-F`/`GO-R`/`GO-A`/`GO-B`/`GO-C`)
+   - `"obligations"`: non-empty list of proof obligation IDs mapped bidirectionally in `spec/reachability/obligations/<lang>.toml`
+   - `"sites"`: required caller-to-target or caller-to-contract obligations
    - `"forbidden_targets"`: mandatory negative-control pairs (decoy signatures, excluded packages, or provably unreachable reverse/unrelated paths) so `complete-graph-adapter` scores 0% Sanity
-   - `"witnesses"` (and optional `"selected_files"`, `"omitted_files"`, `"outside_witnesses"`, `"build_tags"`, `"cgo"`, `"cross_compile"`, `"contracts"`, `"conformers"`, `"receivers"`)
-4. Every Go fixture is automatically validated by `go-toolchain-validate` against the `go/types` compiler oracle and native `go run` / cross-`go build`.
+   - `"witnesses"` (and optional `"constructs"`, `"witness_exempt_reason"`, `"selected_files"`, `"omitted_files"`, `"outside_witnesses"`, `"build_tags"`, `"cgo"`, `"cross_compile"`, `"contracts"`, `"conformers"`, `"receivers"`)
+4. Add a corresponding live-traced witness suite in `corpora/witnesses/<lang>/traces.json` (or declare a valid `"witness_exempt_reason"` from `{omitted_boundary, cross_os_target, compile_only_exclusion, uninvoked_dead_code}` for non-executable boundaries).
+5. Every fixture and witness suite is automatically validated by `ckg-conformance validate` (obligations, constructs, per-case anti-gaming, witness-or-exemption, and static-vs-witness consistency) and by `<lang>-toolchain-validate` (compiler oracle + live runtime call-edge tracing).
 
 ---
 

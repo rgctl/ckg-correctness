@@ -1,5 +1,8 @@
 //! Conservative runtime reachability reference model, manifest checker, and batch scorer.
-use crate::report::{Counters, ItemScore, Scorecard, ToolInfo};
+use crate::{
+    report::{Counters, ItemScore, Scorecard, ToolInfo},
+    toml_lite::{self, TomlValue},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -323,10 +326,205 @@ pub enum AssertionKind {
     InvocationSite,
 }
 
+pub const VALID_WITNESS_EXEMPT_REASONS: &[&str] = &[
+    "omitted_boundary",
+    "cross_os_target",
+    "compile_only_exclusion",
+    "uninvoked_dead_code",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObligationScope {
+    Corpus,
+    AnalyzerInternal,
+}
+
+#[derive(Debug, Clone)]
+pub struct ObligationEntry {
+    pub id: String,
+    pub proof_section: String,
+    pub scope: ObligationScope,
+    pub cases: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ObligationRegistry {
+    pub language: String,
+    pub obligations: BTreeMap<String, ObligationEntry>,
+}
+
+pub fn load_obligation_registry(root: &Path, language: &str) -> Result<ObligationRegistry, String> {
+    let path = root
+        .join("spec/reachability/obligations")
+        .join(format!("{language}.toml"));
+    let raw = fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "missing or unreadable reachability obligation registry {}: {e}",
+            path.display()
+        )
+    })?;
+    let doc = toml_lite::parse(&raw)
+        .map_err(|e| format!("parsing {}: {e}", path.display()))?;
+    let declared_lang = doc
+        .get("")
+        .and_then(|t| t.get("language"))
+        .and_then(TomlValue::as_str)
+        .ok_or_else(|| format!("{}: missing top-level language = \"...\"", path.display()))?;
+    if declared_lang != language {
+        return Err(format!(
+            "{}: language = {declared_lang:?} does not match expected {language:?}",
+            path.display()
+        ));
+    }
+
+    let mut obligations = BTreeMap::new();
+    for (section, table) in &doc {
+        if section.is_empty() {
+            continue;
+        }
+        let Some(id) = section.strip_prefix("obligations.") else {
+            return Err(format!(
+                "{}: unexpected section [{section}] (expected [obligations.<ID>])",
+                path.display()
+            ));
+        };
+        if id.is_empty() {
+            return Err(format!("{}: empty obligation ID", path.display()));
+        }
+        let proof_section = table
+            .get("proof_section")
+            .and_then(TomlValue::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("{}: [{section}] missing proof_section", path.display()))?
+            .to_string();
+        let scope_str = table
+            .get("scope")
+            .and_then(TomlValue::as_str)
+            .ok_or_else(|| format!("{}: [{section}] missing scope", path.display()))?;
+        let scope = match scope_str {
+            "corpus" => ObligationScope::Corpus,
+            "analyzer_internal" => ObligationScope::AnalyzerInternal,
+            other => {
+                return Err(format!(
+                    "{}: [{section}] invalid scope {other:?} (expected \"corpus\" or \"analyzer_internal\")",
+                    path.display()
+                ));
+            }
+        };
+        let cases_vec = table
+            .get("cases")
+            .and_then(TomlValue::as_array)
+            .ok_or_else(|| format!("{}: [{section}] missing cases array", path.display()))?;
+        let mut cases = BTreeSet::new();
+        for c in cases_vec {
+            if c.is_empty() || !cases.insert(c.clone()) {
+                return Err(format!(
+                    "{}: [{section}] empty or duplicate case {c:?}",
+                    path.display()
+                ));
+            }
+        }
+        if scope == ObligationScope::Corpus && cases.is_empty() {
+            return Err(format!(
+                "{}: [{section}] corpus-scoped obligation {id:?} must map to at least one reachability case",
+                path.display()
+            ));
+        }
+        if scope == ObligationScope::AnalyzerInternal && !cases.is_empty() {
+            return Err(format!(
+                "{}: [{section}] analyzer_internal obligation {id:?} must not map to corpus cases",
+                path.display()
+            ));
+        }
+        obligations.insert(
+            id.to_string(),
+            ObligationEntry {
+                id: id.to_string(),
+                proof_section,
+                scope,
+                cases,
+            },
+        );
+    }
+    if obligations.is_empty() {
+        return Err(format!("{}: defines no obligations", path.display()));
+    }
+    Ok(ObligationRegistry {
+        language: declared_lang.to_string(),
+        obligations,
+    })
+}
+
+pub fn validate_obligation_traceability(
+    language: &str,
+    registry: &ObligationRegistry,
+    cases: &BTreeMap<String, Fixture>,
+) -> Result<(), String> {
+    if registry.language != language {
+        return Err(format!(
+            "obligation registry language {:?} does not match {language:?}",
+            registry.language
+        ));
+    }
+    // Forward check: every case listed by an obligation must exist and cite that obligation back.
+    for (ob_id, entry) in &registry.obligations {
+        for case_name in &entry.cases {
+            let fixture = cases.get(case_name).ok_or_else(|| {
+                format!(
+                    "spec/reachability/obligations/{language}.toml: obligation {ob_id:?} references unknown case {case_name:?}"
+                )
+            })?;
+            if !fixture.obligations.iter().any(|o| o == ob_id) {
+                return Err(format!(
+                    "corpora/reachability/{language}/expectations.json: case {case_name:?} is listed under obligation {ob_id:?} but omits {ob_id:?} in its obligations list"
+                ));
+            }
+        }
+    }
+    // Reverse check: every reachability case must cite >= 1 corpus-scoped obligation, and that obligation must list the case.
+    for (case_name, fixture) in cases {
+        if fixture.obligations.is_empty() {
+            return Err(format!(
+                "corpora/reachability/{language}/expectations.json: case {case_name:?} has empty obligations list (orphaned case)"
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for ob_id in &fixture.obligations {
+            if !seen.insert(ob_id.as_str()) {
+                return Err(format!(
+                    "corpora/reachability/{language}/expectations.json: case {case_name:?} lists duplicate obligation {ob_id:?}"
+                ));
+            }
+            let entry = registry.obligations.get(ob_id).ok_or_else(|| {
+                format!(
+                    "corpora/reachability/{language}/expectations.json: case {case_name:?} references undeclared obligation {ob_id:?}"
+                )
+            })?;
+            if entry.scope != ObligationScope::Corpus {
+                return Err(format!(
+                    "corpora/reachability/{language}/expectations.json: case {case_name:?} references analyzer_internal obligation {ob_id:?}"
+                ));
+            }
+            if !entry.cases.contains(case_name) {
+                return Err(format!(
+                    "spec/reachability/obligations/{language}.toml: obligation {ob_id:?} omits case {case_name:?} cited in expectations.json"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Fixture {
     pub tier: String,
     pub directory: Option<String>,
+    #[serde(default)]
+    pub obligations: Vec<String>,
+    #[serde(default)]
+    pub constructs: Vec<String>,
+    #[serde(default)]
+    pub witness_exempt_reason: Option<String>,
     #[serde(default)]
     pub source_release: Option<u32>,
     #[serde(default)]
@@ -431,6 +629,26 @@ impl Fixture {
         }
         sites.into_iter().collect()
     }
+
+    /// Directed graph induced by positive `sites` and `contracts` assertions.
+    pub fn expected_static_graph(&self) -> CandidateGraph {
+        let mut graph = CandidateGraph::default();
+        for site in &self.sites {
+            graph.nodes.insert(site.caller.clone());
+            let targets: &[String] = match &site.contract {
+                Some(contract) => self
+                    .contracts
+                    .get(contract)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]),
+                None => &site.targets,
+            };
+            for target in targets {
+                graph.add_edge(&site.caller, target);
+            }
+        }
+        graph
+    }
 }
 
 pub fn load_manifest(path: &Path) -> Result<BTreeMap<String, Fixture>, String> {
@@ -442,14 +660,59 @@ pub fn load_manifest(path: &Path) -> Result<BTreeMap<String, Fixture>, String> {
         if !matches!(fixture.tier.as_str(), "L1" | "L2" | "L3") {
             return Err(format!("{name}: invalid tier {:?}", fixture.tier));
         }
+        if let Some(reason) = &fixture.witness_exempt_reason {
+            if !VALID_WITNESS_EXEMPT_REASONS.contains(&reason.as_str()) {
+                return Err(format!(
+                    "{name}: invalid witness_exempt_reason {reason:?} (expected one of {VALID_WITNESS_EXEMPT_REASONS:?})"
+                ));
+            }
+        }
+        if fixture.sites.is_empty() {
+            return Err(format!("{name}: missing positive sites assertions"));
+        }
+        let mut positive_count = 0usize;
+        for site in &fixture.sites {
+            validate_assertion_kind(name, &site.caller, site.kind, site.call_site.as_deref())?;
+            let targets: &[String] = match &site.contract {
+                Some(contract) => fixture
+                    .contracts
+                    .get(contract)
+                    .map(Vec::as_slice)
+                    .ok_or_else(|| {
+                        format!(
+                            "{name}: site for {} references unknown contract {contract:?}",
+                            site.caller
+                        )
+                    })?,
+                None => &site.targets,
+            };
+            if targets.is_empty() {
+                return Err(format!(
+                    "{name}: positive site for {} has empty target list",
+                    site.caller
+                ));
+            }
+            positive_count += targets.len();
+        }
+        if positive_count == 0 {
+            return Err(format!("{name}: missing positive target assertions"));
+        }
         if fixture.forbidden_targets.is_empty() {
             return Err(format!("{name}: missing forbidden_targets negative control"));
         }
-        for site in &fixture.sites {
-            validate_assertion_kind(name, &site.caller, site.kind, site.call_site.as_deref())?;
-        }
+        let mut negative_count = 0usize;
         for entry in &fixture.forbidden_targets {
             validate_assertion_kind(name, &entry.caller, entry.kind, entry.call_site.as_deref())?;
+            if entry.targets.is_empty() {
+                return Err(format!(
+                    "{name}: forbidden_targets for {} cannot be empty",
+                    entry.caller
+                ));
+            }
+            negative_count += entry.targets.len();
+        }
+        if negative_count == 0 {
+            return Err(format!("{name}: missing negative forbidden_targets assertions"));
         }
         for entry in &fixture.excluded_targets {
             if entry.kind != AssertionKind::Path || entry.call_site.is_some() {
@@ -913,6 +1176,9 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            obligations: Vec::new(),
+            constructs: Vec::new(),
+            witness_exempt_reason: None,
             source_release: None,
             multi_release_version: None,
             build_tags: String::new(),
@@ -982,6 +1248,9 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            obligations: Vec::new(),
+            constructs: Vec::new(),
+            witness_exempt_reason: None,
             source_release: None,
             multi_release_version: None,
             build_tags: String::new(),
@@ -1063,6 +1332,9 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            obligations: Vec::new(),
+            constructs: Vec::new(),
+            witness_exempt_reason: None,
             source_release: None,
             multi_release_version: None,
             build_tags: String::new(),
@@ -1147,5 +1419,140 @@ mod tests {
         assert_eq!(am.metrics.tn, 1);
         assert!(am.failures.iter().any(|f| f.starts_with("UNRESOLVED_ENTITY:")));
         assert!(am.failures.iter().any(|f| f.starts_with("FN (unresolved entity):")));
+    }
+
+    fn minimal_fixture(obligations: Vec<&str>) -> Fixture {
+        Fixture {
+            tier: "L1".into(),
+            directory: None,
+            obligations: obligations.into_iter().map(str::to_owned).collect(),
+            constructs: Vec::new(),
+            witness_exempt_reason: None,
+            source_release: None,
+            multi_release_version: None,
+            build_tags: String::new(),
+            cross_compile: None,
+            cgo: None,
+            args: Vec::new(),
+            selected_files: None,
+            omitted_files: Vec::new(),
+            outside_witnesses: Vec::new(),
+            witnesses: Vec::new(),
+            sites: vec![Site {
+                caller: "A".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                contract: None,
+                targets: vec!["B".into()],
+            }],
+            contracts: BTreeMap::new(),
+            conformers: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            forbidden_targets: vec![ForbiddenSite {
+                caller: "B".into(),
+                kind: AssertionKind::Path,
+                call_site: None,
+                targets: vec!["A".into()],
+            }],
+            excluded_targets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn obligation_traceability_enforces_bidirectional_mapping_and_analyzer_internal_scope() {
+        let mut reg = ObligationRegistry {
+            language: "go".into(),
+            obligations: BTreeMap::from([
+                (
+                    "S3".into(),
+                    ObligationEntry {
+                        id: "S3".into(),
+                        proof_section: "proof#s3".into(),
+                        scope: ObligationScope::Corpus,
+                        cases: BTreeSet::from(["direct".to_string()]),
+                    },
+                ),
+                (
+                    "GO-P".into(),
+                    ObligationEntry {
+                        id: "GO-P".into(),
+                        proof_section: "go#go-p".into(),
+                        scope: ObligationScope::AnalyzerInternal,
+                        cases: BTreeSet::new(),
+                    },
+                ),
+            ]),
+        };
+
+        // Valid mapping (including analyzer_internal with empty cases) passes.
+        let cases = BTreeMap::from([("direct".to_string(), minimal_fixture(vec!["S3"]))]);
+        validate_obligation_traceability("go", &reg, &cases).unwrap();
+
+        // Orphaned case (empty obligations) fails.
+        let orphaned = BTreeMap::from([
+            ("direct".to_string(), minimal_fixture(vec!["S3"])),
+            ("orphan".to_string(), minimal_fixture(vec![])),
+        ]);
+        assert!(validate_obligation_traceability("go", &reg, &orphaned)
+            .unwrap_err()
+            .contains("orphaned"));
+
+        // Case citing analyzer_internal obligation fails.
+        let wrong_scope = BTreeMap::from([("direct".to_string(), minimal_fixture(vec!["S3", "GO-P"]))]);
+        assert!(validate_obligation_traceability("go", &reg, &wrong_scope)
+            .unwrap_err()
+            .contains("analyzer_internal"));
+
+        // Obligation referencing unknown case fails.
+        reg.obligations
+            .get_mut("S3")
+            .unwrap()
+            .cases
+            .insert("nonexistent".into());
+        assert!(validate_obligation_traceability("go", &reg, &cases)
+            .unwrap_err()
+            .contains("unknown case"));
+
+        // Missing registry file fails cleanly.
+        let missing = load_obligation_registry(Path::new("/nonexistent-ckg-root"), "go");
+        assert!(missing.unwrap_err().contains("missing or unreadable"));
+    }
+
+    #[test]
+    fn load_manifest_enforces_per_case_positive_negative_and_exempt_enum() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ckg-manifest-test-{}.json",
+            std::process::id()
+        ));
+
+        // Missing positive sites fails.
+        fs::write(
+            &tmp,
+            r#"{"c1":{"tier":"L1","sites":[],"forbidden_targets":[{"caller":"B","targets":["A"]}]}}"#,
+        )
+        .unwrap();
+        assert!(load_manifest(&tmp).unwrap_err().contains("missing positive sites"));
+
+        // Missing negative forbidden_targets fails.
+        fs::write(
+            &tmp,
+            r#"{"c1":{"tier":"L1","sites":[{"caller":"A","targets":["B"]}],"forbidden_targets":[]}}"#,
+        )
+        .unwrap();
+        assert!(load_manifest(&tmp)
+            .unwrap_err()
+            .contains("missing forbidden_targets"));
+
+        // Invalid witness_exempt_reason fails.
+        fs::write(
+            &tmp,
+            r#"{"c1":{"tier":"L1","witness_exempt_reason":"lazy","sites":[{"caller":"A","targets":["B"]}],"forbidden_targets":[{"caller":"B","targets":["A"]}]}}"#,
+        )
+        .unwrap();
+        assert!(load_manifest(&tmp)
+            .unwrap_err()
+            .contains("invalid witness_exempt_reason"));
+
+        let _ = fs::remove_file(&tmp);
     }
 }
