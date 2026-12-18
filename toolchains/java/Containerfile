@@ -1,0 +1,13 @@
+# Hermetic Java conformance toolchain validator image (pinned JDK 25 LTS + Rust).
+FROM rust:1.86-slim AS builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY runner/ ./runner/
+COPY toolchains/ ./toolchains/
+COPY adapters/ ./adapters/
+RUN cargo build --locked --release --bin java-toolchain-validate
+
+FROM eclipse-temurin:25-jdk-noble
+COPY --from=builder /src/target/release/java-toolchain-validate /usr/local/bin/java-toolchain-validate
+WORKDIR /workspace
+ENTRYPOINT ["java-toolchain-validate", "--root", "/workspace"]

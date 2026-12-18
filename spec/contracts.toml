@@ -97,8 +97,8 @@ description = "Null-safe navigation/coalescing operator branches around derefere
 [contracts.CFG-16_RAII_DROP_ORDER]
 tier = "L3"
 family = "cfg"
-archetypes = ["imperative_systems"]
-description = "Implicit RAII destructors execute in reverse declaration order on all scope exit paths."
+archetypes = ["imperative_systems", "managed_oop"]
+description = "Implicit RAII destructors or try-with-resources close hooks execute in reverse declaration order on all scope exit paths."
 
 [contracts.EXC-01_TRY_CATCH_DISPATCH]
 tier = "L2"

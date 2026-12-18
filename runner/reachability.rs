@@ -328,6 +328,10 @@ pub struct Fixture {
     pub tier: String,
     pub directory: Option<String>,
     #[serde(default)]
+    pub source_release: Option<u32>,
+    #[serde(default)]
+    pub multi_release_version: Option<u32>,
+    #[serde(default)]
     pub build_tags: String,
     pub cross_compile: Option<BuildTarget>,
     pub cgo: Option<bool>,
@@ -709,6 +713,7 @@ pub fn evaluate_bundle(
     }
     let mut overall = Counters::default();
     let mut tier_counters: BTreeMap<String, Counters> = BTreeMap::new();
+    let mut version_counters: BTreeMap<String, Counters> = BTreeMap::new();
     let mut items = Vec::new();
 
     for (name, fixture) in cases {
@@ -745,6 +750,12 @@ pub fn evaluate_bundle(
             .entry(fixture.tier.clone())
             .or_default()
             .merge(&counters);
+        if let Some(rel) = fixture.source_release {
+            version_counters
+                .entry(rel.to_string())
+                .or_default()
+                .merge(&counters);
+        }
         items.push(ItemScore {
             id: name.clone(),
             tier: fixture.tier.clone(),
@@ -758,6 +769,10 @@ pub fn evaluate_bundle(
         .into_iter()
         .map(|(tier, counters)| (tier, counters.metrics()))
         .collect();
+    let by_lang_version = version_counters
+        .into_iter()
+        .map(|(ver, counters)| (ver, counters.metrics()))
+        .collect();
 
     Ok(Scorecard {
         schema_version: 1,
@@ -769,6 +784,7 @@ pub fn evaluate_bundle(
         overall: overall.metrics(),
         by_tier,
         by_family: BTreeMap::new(),
+        by_lang_version,
         items,
     })
 }
@@ -897,6 +913,8 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            source_release: None,
+            multi_release_version: None,
             build_tags: String::new(),
             cross_compile: None,
             cgo: None,
@@ -964,6 +982,8 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            source_release: None,
+            multi_release_version: None,
             build_tags: String::new(),
             cross_compile: None,
             cgo: None,
@@ -1043,6 +1063,8 @@ mod tests {
         let fixture = Fixture {
             tier: "L2".into(),
             directory: None,
+            source_release: None,
+            multi_release_version: None,
             build_tags: String::new(),
             cross_compile: None,
             cgo: None,

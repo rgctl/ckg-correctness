@@ -29,10 +29,16 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Enforce tool-agnostic isolation across runner/, spec/, toolchains/, and adapters/
+      - name: Set up Java (JDK 25 LTS)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Enforce tool-agnostic isolation across runner/, spec/, toolchains/, adapters/, and docs/
         run: |
-          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/; then
-            echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, toolchains/, or adapters/"
+          if grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/ docs/; then
+            echo "ERROR: analyzer-specific coupling detected in impartial runner/, spec/, toolchains/, adapters/, or docs/"
             exit 1
           fi
 
@@ -49,33 +55,38 @@ jobs:
       - name: Validate Go reachability & CPG corpora with Go compiler
         run: cargo run --locked --bin go-toolchain-validate
 
+      - name: Validate Java CPG, reachability, & witness corpora with JDK 25
+        run: cargo run --locked --bin java-toolchain-validate
+
       - name: Verify example reachability submission
         run: |
           cargo run --locked --bin ckg-conformance -- reachability check interface examples/reachability/interface.json
           cargo run --locked --bin ckg-conformance -- reachability assess interface examples/reachability/interface.json Invoke UnusedStore.Save
 
-      - name: Verify adversarial baselines across CPG, Reachability, and Dynamic Witness tracks
+      - name: Verify adversarial baselines across CPG, Reachability, and Dynamic Witness tracks (Go & Java)
         run: |
           mkdir -p scorecards
-          cargo run --locked --bin empty-graph-adapter -- cpg --language go --out scorecards/empty_cpg.json
-          cargo run --locked --bin complete-graph-adapter -- cpg --language go --out scorecards/complete_cpg.json
-          cargo run --locked --bin empty-graph-adapter -- reachability --language go --out scorecards/empty_reach.json
-          cargo run --locked --bin complete-graph-adapter -- reachability --language go --out scorecards/complete_reach.json
-          cargo run --locked --bin empty-graph-adapter -- witness --language go --out scorecards/empty_witness.json
-          cargo run --locked --bin complete-graph-adapter -- witness --language go --out scorecards/complete_witness.json
+          for lang in go java; do
+            cargo run --locked --bin empty-graph-adapter -- cpg --language "$lang" --out "scorecards/empty_${lang}_cpg.json"
+            cargo run --locked --bin complete-graph-adapter -- cpg --language "$lang" --out "scorecards/complete_${lang}_cpg.json"
+            cargo run --locked --bin empty-graph-adapter -- reachability --language "$lang" --out "scorecards/empty_${lang}_reach.json"
+            cargo run --locked --bin complete-graph-adapter -- reachability --language "$lang" --out "scorecards/complete_${lang}_reach.json"
+            cargo run --locked --bin empty-graph-adapter -- witness --language "$lang" --out "scorecards/empty_${lang}_witness.json"
+            cargo run --locked --bin complete-graph-adapter -- witness --language "$lang" --out "scorecards/complete_${lang}_witness.json"
 
-          cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/empty_cpg.scorecard.json --assert-baseline empty scorecards/empty_cpg.json
-          cargo run --locked --bin ckg-conformance -- cpg eval --format json --out scorecards/complete_cpg.scorecard.json --assert-baseline complete scorecards/complete_cpg.json
-          cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/empty_reach.scorecard.json --assert-baseline empty scorecards/empty_reach.json
-          cargo run --locked --bin ckg-conformance -- reachability eval --format json --out scorecards/complete_reach.scorecard.json --assert-baseline complete scorecards/complete_reach.json
-          cargo run --locked --bin ckg-conformance -- witness eval --format json --out scorecards/empty_witness.scorecard.json --assert-baseline empty scorecards/empty_witness.json
-          cargo run --locked --bin ckg-conformance -- witness eval --format json --out scorecards/complete_witness.scorecard.json --assert-baseline complete scorecards/complete_witness.json
+            cargo run --locked --bin ckg-conformance -- cpg eval --format json --out "scorecards/empty_${lang}_cpg.scorecard.json" --assert-baseline empty "scorecards/empty_${lang}_cpg.json"
+            cargo run --locked --bin ckg-conformance -- cpg eval --format json --out "scorecards/complete_${lang}_cpg.scorecard.json" --assert-baseline complete "scorecards/complete_${lang}_cpg.json"
+            cargo run --locked --bin ckg-conformance -- reachability eval --format json --out "scorecards/empty_${lang}_reach.scorecard.json" --assert-baseline empty "scorecards/empty_${lang}_reach.json"
+            cargo run --locked --bin ckg-conformance -- reachability eval --format json --out "scorecards/complete_${lang}_reach.scorecard.json" --assert-baseline complete "scorecards/complete_${lang}_reach.json"
+            cargo run --locked --bin ckg-conformance -- witness eval --format json --out "scorecards/empty_${lang}_witness.scorecard.json" --assert-baseline empty "scorecards/empty_${lang}_witness.json"
+            cargo run --locked --bin ckg-conformance -- witness eval --format json --out "scorecards/complete_${lang}_witness.scorecard.json" --assert-baseline complete "scorecards/complete_${lang}_witness.json"
+          done
 
           cargo run --locked --bin ckg-conformance -- report --merge \
-            scorecards/empty_cpg.scorecard.json \
-            scorecards/empty_reach.scorecard.json \
-            scorecards/empty_witness.scorecard.json \
-            --format markdown --out scorecards/empty_summary.scorecard.md
+            scorecards/empty_go_cpg.scorecard.json \
+            scorecards/empty_go_reach.scorecard.json \
+            scorecards/empty_go_witness.scorecard.json \
+            --format markdown --out scorecards/empty_go_summary.scorecard.md
 
       - name: Verify TOML-loaded External Adapter SPI and multi-tool comparison
         run: |
@@ -87,7 +98,7 @@ jobs:
           version = "1.0.0"
           binary = "$PWD/target/debug/empty-graph-adapter"
           tracks = ["cpg", "reachability", "witness"]
-          languages = ["go"]
+          languages = ["go", "java"]
           EOF
           cat > scorecards/spi/complete.adapter.toml <<EOF
           spi_version = "1"
@@ -96,17 +107,19 @@ jobs:
           version = "1.0.0"
           binary = "$PWD/target/debug/complete-graph-adapter"
           tracks = ["cpg", "reachability", "witness"]
-          languages = ["go"]
+          languages = ["go", "java"]
           EOF
 
           ./target/debug/ckg-conformance adapter check scorecards/spi/empty.adapter.toml
           ./target/debug/ckg-conformance adapter check scorecards/spi/complete.adapter.toml
-          ./target/debug/ckg-conformance adapter run scorecards/spi/empty.adapter.toml --language go --assert-baseline empty --out-dir scorecards/spi/empty
-          ./target/debug/ckg-conformance adapter run scorecards/spi/complete.adapter.toml --language go --assert-baseline complete --out-dir scorecards/spi/complete
-          ./target/debug/ckg-conformance report --compare \
-            scorecards/spi/empty/cpg.scorecard.json \
-            scorecards/spi/complete/cpg.scorecard.json \
-            --format markdown --out scorecards/spi/cpg_compare.scorecard.md
+          for lang in go java; do
+            ./target/debug/ckg-conformance adapter run scorecards/spi/empty.adapter.toml --language "$lang" --assert-baseline empty --out-dir "scorecards/spi/empty_${lang}"
+            ./target/debug/ckg-conformance adapter run scorecards/spi/complete.adapter.toml --language "$lang" --assert-baseline complete --out-dir "scorecards/spi/complete_${lang}"
+            ./target/debug/ckg-conformance report --compare \
+              "scorecards/spi/empty_${lang}/cpg.scorecard.json" \
+              "scorecards/spi/complete_${lang}/cpg.scorecard.json" \
+              --format markdown --out "scorecards/spi/${lang}_cpg_compare.scorecard.md"
+          done
 
   container-go-toolchain:
     name: Hermetic containerized Go toolchain validation
@@ -120,3 +133,16 @@ jobs:
         run: |
           docker build -f toolchains/go/Containerfile -t ckg-go-validator:ci .
           docker run --rm -v "$PWD:/workspace:ro" ckg-go-validator:ci
+
+  container-java-toolchain:
+    name: Hermetic containerized Java (JDK 25) toolchain validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and run Java validator container with read-only mount
+        run: |
+          docker build -f toolchains/java/Containerfile -t ckg-java-validator:ci .
+          docker run --rm -v "$PWD:/workspace:ro" ckg-java-validator:ci

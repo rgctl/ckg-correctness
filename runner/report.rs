@@ -154,6 +154,8 @@ pub struct Scorecard {
     pub by_tier: BTreeMap<String, ScoreMetrics>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_family: BTreeMap<String, ScoreMetrics>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_lang_version: BTreeMap<String, ScoreMetrics>,
     pub items: Vec<ItemScore>,
 }
 
@@ -266,6 +268,54 @@ impl Scorecard {
                     m.tn,
                     m.tn + m.fp_forbidden,
                 ));
+            }
+        }
+
+        if !self.by_lang_version.is_empty() {
+            out.push_str("\n## Per-Language-Version Breakdown\n\n");
+            let mut versions: Vec<(&String, &ScoreMetrics)> =
+                self.by_lang_version.iter().collect();
+            versions.sort_by(|(a, _), (b, _)| {
+                match (a.parse::<u32>(), b.parse::<u32>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    _ => a.cmp(b),
+                }
+            });
+            if self.track == "dynamic_witness" {
+                out.push_str("| Min Version | Coverage | Dynamic Witness Recall |\n");
+                out.push_str("| --- | ---: | ---: |\n");
+                for (ver, m) in versions {
+                    out.push_str(&format!(
+                        "| `{}` | {} ({}/{}) | {} ({}/{}) |\n",
+                        ver,
+                        pct(m.coverage),
+                        m.analyzed_ok,
+                        m.applicable_total,
+                        pct(m.recall),
+                        m.tp,
+                        m.tp + m.fn_count,
+                    ));
+                }
+            } else {
+                out.push_str(
+                    "| Min Version | Coverage | Recall (Soundness) | Sanity (Specificity) |\n",
+                );
+                out.push_str("| --- | ---: | ---: | ---: |\n");
+                for (ver, m) in versions {
+                    out.push_str(&format!(
+                        "| `{}` | {} ({}/{}) | {} ({}/{}) | {} ({}/{}) |\n",
+                        ver,
+                        pct(m.coverage),
+                        m.analyzed_ok,
+                        m.applicable_total,
+                        pct(m.recall),
+                        m.tp,
+                        m.tp + m.fn_count,
+                        pct(m.sanity),
+                        m.tn,
+                        m.tn + m.fp_forbidden,
+                    ));
+                }
             }
         }
 
@@ -781,6 +831,7 @@ mod tests {
             overall: overall.metrics(),
             by_tier,
             by_family,
+            by_lang_version: BTreeMap::new(),
             items: vec![
                 ItemScore {
                     id: "CFG-01_IF_ELSE_MERGE".into(),

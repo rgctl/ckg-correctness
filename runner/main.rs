@@ -78,10 +78,56 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     }
     let registry = Registry::load(&root)?;
     let cpg_specs = validate_cpg_corpora(&root, &registry)?;
-    let manifest_path = root.join("corpora/reachability/go/expectations.json");
-    let reach_cases = load_manifest(&manifest_path)?;
-    let witness_path = root.join("corpora/witnesses/go/traces.json");
-    let witness_suites = load_witness_manifest(&root, &witness_path)?;
+
+    let mut total_reach_cases = 0usize;
+    let reach_root = root.join("corpora/reachability");
+    if reach_root.is_dir() {
+        let mut dirs: Vec<PathBuf> = fs::read_dir(&reach_root)
+            .map_err(|e| format!("reading {}: {e}", reach_root.display()))?
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let lang = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| format!("invalid language dir {}", dir.display()))?;
+            if !registry.languages.contains_key(lang) {
+                return Err(format!(
+                    "corpora/reachability/{lang}: language not found in spec/matrix.toml"
+                ));
+            }
+            let manifest_path = dir.join("expectations.json");
+            let cases = load_manifest(&manifest_path)?;
+            total_reach_cases += cases.len();
+        }
+    }
+
+    let mut total_witness_suites = 0usize;
+    let witness_root = root.join("corpora/witnesses");
+    if witness_root.is_dir() {
+        let mut dirs: Vec<PathBuf> = fs::read_dir(&witness_root)
+            .map_err(|e| format!("reading {}: {e}", witness_root.display()))?
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let lang = dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| format!("invalid language dir {}", dir.display()))?;
+            if !registry.languages.contains_key(lang) {
+                return Err(format!(
+                    "corpora/witnesses/{lang}: language not found in spec/matrix.toml"
+                ));
+            }
+            let witness_path = dir.join("traces.json");
+            let suites = load_witness_manifest(&root, &witness_path)?;
+            total_witness_suites += suites.len();
+        }
+    }
 
     for schema in [
         "spec/canonical_graph.schema.json",
@@ -97,12 +143,12 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
         }
     }
     println!(
-        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} Go reachability cases, {} Go witness suites",
+        "validated: {} contracts, {} languages in matrix, {} CPG specs, {} reachability cases, {} witness suites",
         registry.contracts.len(),
         registry.languages.len(),
         cpg_specs,
-        reach_cases.len(),
-        witness_suites.len(),
+        total_reach_cases,
+        total_witness_suites,
     );
     Ok(())
 }
@@ -225,15 +271,14 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
-    let manifest_path =
-        manifest.unwrap_or_else(|| root.join("corpora/reachability/go/expectations.json"));
-    let cases = load_manifest(&manifest_path)?;
-
     match sub.as_str() {
         "check" => {
             let [case, file] = positional.as_slice() else {
                 return Err(usage().into());
             };
+            let manifest_path =
+                manifest.unwrap_or_else(|| root.join("corpora/reachability/go/expectations.json"));
+            let cases = load_manifest(&manifest_path)?;
             let fixture = cases
                 .get(*case)
                 .ok_or_else(|| format!("unknown reachability case {case:?}"))?;
@@ -253,6 +298,9 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
             let [case, file, from, to] = positional.as_slice() else {
                 return Err(usage().into());
             };
+            let manifest_path =
+                manifest.unwrap_or_else(|| root.join("corpora/reachability/go/expectations.json"));
+            let cases = load_manifest(&manifest_path)?;
             if !cases.contains_key(*case) {
                 return Err(format!("unknown reachability case {case:?}"));
             }
@@ -273,6 +321,12 @@ fn cmd_reachability(args: &[String]) -> Result<(), String> {
                 &fs::read(file).map_err(|e| format!("reading {file}: {e}"))?,
             )
             .map_err(|e| format!("parsing {file}: {e}"))?;
+            let manifest_path = manifest.unwrap_or_else(|| {
+                root.join("corpora/reachability")
+                    .join(&bundle.language)
+                    .join("expectations.json")
+            });
+            let cases = load_manifest(&manifest_path)?;
             let archetype = registry
                 .languages
                 .get(&bundle.language)
@@ -748,16 +802,46 @@ mod tests {
     }
 
     #[test]
-    fn repo_registry_matrix_and_go_cpg_corpus_validate_cleanly() {
+    fn repo_registry_matrix_and_corpora_validate_cleanly() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let registry = Registry::load(root).unwrap();
         assert_eq!(registry.contracts.len(), 41);
         assert_eq!(registry.languages.len(), 24);
         let cpg_specs = validate_cpg_corpora(root, &registry).unwrap();
-        assert_eq!(cpg_specs, 30);
-        let witness_suites =
+        assert_eq!(cpg_specs, 59);
+        let go_reach = load_manifest(&root.join("corpora/reachability/go/expectations.json")).unwrap();
+        assert_eq!(go_reach.len(), 117);
+        let java_reach =
+            load_manifest(&root.join("corpora/reachability/java/expectations.json")).unwrap();
+        assert_eq!(java_reach.len(), 43);
+        let go_witness =
             load_witness_manifest(root, &root.join("corpora/witnesses/go/traces.json")).unwrap();
-        assert_eq!(witness_suites.len(), 15);
+        assert_eq!(go_witness.len(), 15);
+        let java_witness =
+            load_witness_manifest(root, &root.join("corpora/witnesses/java/traces.json")).unwrap();
+        assert_eq!(java_witness.len(), 20);
+    }
+
+    #[test]
+    fn java_cpg_evaluator_populates_per_language_version_breakdown() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let registry = Registry::load(root).unwrap();
+        let submission = CpgSubmission {
+            schema_version: 1,
+            language: "java".into(),
+            tool: ToolInfo {
+                name: "empty_test".into(),
+                version: "1.0.0".into(),
+            },
+            specs: BTreeMap::new(),
+        };
+        let card = evaluate_cpg(root, &registry, &submission, "test").unwrap();
+        assert_eq!(card.overall.applicable_total, 29);
+        assert!(card.by_lang_version.contains_key("8"));
+        assert!(card.by_lang_version.contains_key("14"));
+        assert!(card.by_lang_version.contains_key("25"));
+        let md = card.render_markdown();
+        assert!(md.contains("## Per-Language-Version Breakdown"));
     }
 
     #[test]

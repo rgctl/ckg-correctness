@@ -1,0 +1,330 @@
+{
+  "direct": {
+    "tier": "L1",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/direct",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "Main.target"
+      ]
+    ]
+  },
+  "interface_dispatch": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/interface_dispatch",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "MemoryStore.save"
+      ],
+      [
+        "Main.invoke",
+        "SqlStore.save"
+      ]
+    ]
+  },
+  "default_method_diamond": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/default_method_diamond",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "Right.run"
+      ],
+      [
+        "Main.invoke",
+        "CustomImpl.run"
+      ]
+    ]
+  },
+  "enum_constant_override": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/enum_constant_override",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "Op$ADD.apply"
+      ],
+      [
+        "Main.invoke",
+        "Op$SUB.apply"
+      ]
+    ]
+  },
+  "lambda_callback": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/lambda_callback",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "Main.main$lambda1"
+      ],
+      [
+        "Main.main$lambda1",
+        "Main.target"
+      ]
+    ]
+  },
+  "method_ref_unbound": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/method_ref_unbound",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.apply"
+      ],
+      [
+        "Main.apply",
+        "Worker.work"
+      ]
+    ]
+  },
+  "static_initializer_order": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/static_initializer_order",
+    "observed_paths": [
+      [
+        "Holder.INIT",
+        "Holder.initField"
+      ],
+      [
+        "Holder.<clinit>#1",
+        "Holder.boot"
+      ]
+    ]
+  },
+  "instance_initializer_and_ctor": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/instance_initializer_and_ctor",
+    "observed_paths": [
+      [
+        "Child.f",
+        "Child.fieldInit"
+      ],
+      [
+        "Child.<instinit>#1",
+        "Child.initBlock"
+      ],
+      [
+        "Child.<init>",
+        "Parent.<init>"
+      ]
+    ]
+  },
+  "try_with_resources_close": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/try_with_resources_close",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.use"
+      ],
+      [
+        "Main.use",
+        "Resource.close"
+      ]
+    ]
+  },
+  "implicit_protocols": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/implicit_protocols",
+    "observed_paths": [
+      [
+        "Main.loop",
+        "Bag.iterator"
+      ],
+      [
+        "Main.concat",
+        "Item.toString"
+      ],
+      [
+        "Main.lookup",
+        "Key.hashCode"
+      ]
+    ]
+  },
+  "stream_pipeline": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/stream_pipeline",
+    "observed_paths": [
+      [
+        "Main.process",
+        "Main.transform"
+      ],
+      [
+        "Main.process",
+        "Main.consume"
+      ]
+    ]
+  },
+  "completable_future": {
+    "tier": "L2",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/completable_future",
+    "observed_paths": [
+      [
+        "Main.runAsync",
+        "Main.supply"
+      ],
+      [
+        "Main.runAsync",
+        "Main.thenStep"
+      ]
+    ]
+  },
+  "serialization_and_cleaner": {
+    "tier": "L2",
+    "source_release": 11,
+    "source_dir": "corpora/reachability/java/serialization_and_cleaner",
+    "observed_paths": [
+      [
+        "Main.deserialize",
+        "Payload.readObject"
+      ],
+      [
+        "Main.registerHook",
+        "Main.shutdownAction"
+      ]
+    ]
+  },
+  "var_receiver_dispatch": {
+    "tier": "L2",
+    "source_release": 11,
+    "source_dir": "corpora/reachability/java/var_receiver_dispatch",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.invoke"
+      ],
+      [
+        "Main.invoke",
+        "Worker.run"
+      ]
+    ]
+  },
+  "record_compact_ctor": {
+    "tier": "L2",
+    "source_release": 16,
+    "source_dir": "corpora/reachability/java/record_compact_ctor",
+    "observed_paths": [
+      [
+        "Main.create",
+        "Point.<init>"
+      ],
+      [
+        "Main.read",
+        "Point.label"
+      ]
+    ]
+  },
+  "sealed_interface_closed": {
+    "tier": "L2",
+    "source_release": 17,
+    "source_dir": "corpora/reachability/java/sealed_interface_closed",
+    "observed_paths": [
+      [
+        "Main.invoke",
+        "Circle.draw"
+      ],
+      [
+        "Main.invoke",
+        "Square.draw"
+      ]
+    ]
+  },
+  "switch_pattern_when_dispatch": {
+    "tier": "L2",
+    "source_release": 21,
+    "source_dir": "corpora/reachability/java/switch_pattern_when_dispatch",
+    "observed_paths": [
+      [
+        "Main.dispatch",
+        "Main.handleText"
+      ],
+      [
+        "Main.dispatch",
+        "Main.handlePair"
+      ]
+    ]
+  },
+  "virtual_thread_spawn": {
+    "tier": "L2",
+    "source_release": 21,
+    "source_dir": "corpora/reachability/java/virtual_thread_spawn",
+    "observed_paths": [
+      [
+        "Main.main",
+        "Main.launch"
+      ],
+      [
+        "Main.launch",
+        "Main.worker"
+      ]
+    ]
+  },
+  "java25_flexible_ctor_and_unnamed": {
+    "tier": "L2",
+    "source_release": 25,
+    "source_dir": "corpora/reachability/java/java25_flexible_ctor_and_unnamed",
+    "observed_paths": [
+      [
+        "Sub.<init>",
+        "Sub.validate"
+      ],
+      [
+        "Sub.<init>",
+        "Base.<init>"
+      ],
+      [
+        "Main.match",
+        "Main.handleHead"
+      ]
+    ]
+  },
+  "reflect_dynamic_proxy": {
+    "tier": "L3",
+    "source_release": 8,
+    "source_dir": "corpora/reachability/java/reflect_dynamic_proxy",
+    "observed_paths": [
+      [
+        "Main.callProxy",
+        "Handler.invoke"
+      ],
+      [
+        "Handler.invoke",
+        "RealService.ping"
+      ]
+    ]
+  }
+}

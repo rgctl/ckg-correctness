@@ -98,7 +98,7 @@ Run all checks locally before opening a PR (mirrors [.github/workflows/ci.yml](.
 
 ```sh
 # 1. Isolation gate (must return 0 matches)
-! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/
+! grep -rn "rgctl" runner/ spec/canonical_graph.schema.json spec/dynamic_witness.schema.json spec/contracts.toml spec/matrix.toml spec/constructs/ spec/adapter-spi.md toolchains/ adapters/ docs/
 
 # 2. Rust tests and warning-free build of all binaries
 RUSTFLAGS="-D warnings" cargo test --locked
@@ -107,23 +107,26 @@ RUSTFLAGS="-D warnings" cargo build --locked --bins
 # 3. Validate schemas, contracts, 24-language matrix, construct coverage, and corpora
 cargo run --locked --bin ckg-conformance -- validate
 
-# 4. Validate Go reachability & CPG corpora with the Go compiler
+# 4. Validate Go & Java corpora with their compilers
 cargo run --locked --bin go-toolchain-validate
+cargo run --locked --bin java-toolchain-validate
 
-# 5. Verify adversarial baselines across all three tracks (cpg, reachability, witness)
-cargo run --locked --bin empty-graph-adapter -- cpg --language go --out /tmp/e_cpg.json
-cargo run --locked --bin complete-graph-adapter -- cpg --language go --out /tmp/c_cpg.json
-cargo run --locked --bin empty-graph-adapter -- reachability --language go --out /tmp/e_reach.json
-cargo run --locked --bin complete-graph-adapter -- reachability --language go --out /tmp/c_reach.json
-cargo run --locked --bin empty-graph-adapter -- witness --language go --out /tmp/e_witness.json
-cargo run --locked --bin complete-graph-adapter -- witness --language go --out /tmp/c_witness.json
-cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty /tmp/e_cpg.json > /dev/null
-cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete /tmp/c_cpg.json > /dev/null
-cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty /tmp/e_reach.json > /dev/null
-cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete /tmp/c_reach.json > /dev/null
-cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty /tmp/e_witness.json > /dev/null
-cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete /tmp/c_witness.json > /dev/null
-rm -f /tmp/e_cpg.json /tmp/c_cpg.json /tmp/e_reach.json /tmp/c_reach.json /tmp/e_witness.json /tmp/c_witness.json
+# 5. Verify adversarial baselines across all three tracks (cpg, reachability, witness) for Go and Java
+for lang in go java; do
+  cargo run --locked --bin empty-graph-adapter -- cpg --language "$lang" --out "/tmp/e_${lang}_cpg.json"
+  cargo run --locked --bin complete-graph-adapter -- cpg --language "$lang" --out "/tmp/c_${lang}_cpg.json"
+  cargo run --locked --bin empty-graph-adapter -- reachability --language "$lang" --out "/tmp/e_${lang}_reach.json"
+  cargo run --locked --bin complete-graph-adapter -- reachability --language "$lang" --out "/tmp/c_${lang}_reach.json"
+  cargo run --locked --bin empty-graph-adapter -- witness --language "$lang" --out "/tmp/e_${lang}_witness.json"
+  cargo run --locked --bin complete-graph-adapter -- witness --language "$lang" --out "/tmp/c_${lang}_witness.json"
+  cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline empty "/tmp/e_${lang}_cpg.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- cpg eval --assert-baseline complete "/tmp/c_${lang}_cpg.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline empty "/tmp/e_${lang}_reach.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- reachability eval --assert-baseline complete "/tmp/c_${lang}_reach.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline empty "/tmp/e_${lang}_witness.json" > /dev/null
+  cargo run --locked --bin ckg-conformance -- witness eval --assert-baseline complete "/tmp/c_${lang}_witness.json" > /dev/null
+  rm -f "/tmp/e_${lang}_cpg.json" "/tmp/c_${lang}_cpg.json" "/tmp/e_${lang}_reach.json" "/tmp/c_${lang}_reach.json" "/tmp/e_${lang}_witness.json" "/tmp/c_${lang}_witness.json"
+done
 ```
 
 ### Commit Policy
